@@ -1,7 +1,7 @@
 {
   "name": "Sartén",
   "short_name": "Sartén",
-  "description": "Mi recetario: recetas, plan de la semana y lista de la compra.",
+  "description": "Mi recetario: las recetas que veo en TikTok, Instagram y la web, la semana y la lista de la compra.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
@@ -13,6 +13,11 @@
     { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "shortcuts": [
     { "name": "Semana", "url": "./#/semana", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] },
     { "name": "Lista de la compra", "url": "./#/lista", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] },

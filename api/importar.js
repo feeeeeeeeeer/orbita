@@ -2,16 +2,18 @@
 // Convierte en receta cualquiera de estas fuentes (o varias a la vez):
 //   - Vídeo de TikTok o YouTube: descripción vía oEmbed (YouTube, además, lo "ve" Gemini entero).
 //   - Post de Instagram o cualquier web: etiquetas Open Graph, receta estructurada (schema.org) y texto.
-//   - Vídeo subido por el usuario (data URL): Gemini lo ve y escucha.
+//   - Vídeo subido por el usuario: el navegador lo sube a Supabase Storage (bucket privado "videos")
+//     y aquí llega solo la ruta. Vercel no acepta peticiones de más de 4,5 MB, así que el vídeo
+//     no puede venir en el cuerpo. Se pasa a la API de archivos de Gemini, que lo ve y lo escucha.
 //   - Texto pegado por el usuario.
-// Devuelve la receta, el enlace canónico y una imagen como data URL para usarla de foto.
+// Devuelve la receta, el enlace canónico, el texto original y una imagen como data URL para usarla de foto.
 
 // Si el primero está saturado (error 503) o sin cuota (429), se prueba con el siguiente.
 const MODELOS = [process.env.GEMINI_MODEL || 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+const GEMINI = 'https://generativelanguage.googleapis.com';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 // Instagram solo enseña la descripción del post a los "previsualizadores" de enlaces.
 const UA_PREVIEW = 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)';
-const MAX_VIDEO = 16_000_000; // caracteres base64 (~12 MB de vídeo): límite de datos en línea de Gemini
 
 const SCHEMA = {
   type: 'OBJECT',
@@ -25,9 +27,10 @@ const SCHEMA = {
     raciones: { type: 'INTEGER', nullable: true },
     ingredientes: { type: 'ARRAY', items: { type: 'STRING' } },
     pasos: { type: 'ARRAY', items: { type: 'STRING' } },
+    etiquetas: { type: 'ARRAY', items: { type: 'STRING' } },
     nota: { type: 'STRING' },
   },
-  required: ['es_receta', 'titulo', 'descripcion', 'momento', 'tipo', 'ingredientes', 'pasos', 'nota'],
+  required: ['es_receta', 'titulo', 'descripcion', 'momento', 'tipo', 'ingredientes', 'pasos', 'etiquetas', 'nota'],
 };
 
 const PROMPT = `Eres el asistente de un recetario personal en español de España.
@@ -45,6 +48,9 @@ Reglas:
 - momento: cuándo se come normalmente este plato en España (desayuno, comida, merienda o cena).
 - tipo: "sana" si es equilibrada o ligera; "gocheo" si es frita, muy calórica, muy dulce o un capricho.
 - tiempo_min y raciones: solo si se dicen o se deducen con claridad; si no, null.
+- etiquetas: de 2 a 4, de una o dos palabras y en minúscula: ingrediente principal (pollo, pasta),
+  aparato o técnica (airfryer, horno, sin horno) o tipo de plato (postre, ensalada, táper).
+  Si te paso ETIQUETAS QUE YA USO y alguna encaja, escríbela exactamente igual.
 - Si las fuentes no traen ingredientes o pasos, puedes proponer los que se ven claramente
   en la imagen o se deducen del título, pero entonces explica en "nota", en una frase dirigida al
   usuario, qué has supuesto y qué debe revisar. Si todo venía en las fuentes, "nota" va vacía.
@@ -53,18 +59,19 @@ Reglas:
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Usa POST.' });
-  if (!process.env.GEMINI_API_KEY) {
-    return res.status(500).json({ error: 'Falta GEMINI_API_KEY en las variables de entorno.' });
+  for (const k of ['GEMINI_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY']) {
+    if (!process.env[k]) return res.status(500).json({ error: `Falta ${k} en las variables de entorno.` });
   }
-  if (!(await autorizado(req))) return res.status(401).json({ error: 'Entra con tu cuenta para importar recetas.' });
+  if (!(await autorizado(req))) return res.status(401).json({ error: 'Esta cuenta no puede importar recetas.' });
 
-  const { url = '', texto = '', video = '' } = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
-  if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'El enlace no es válido.' });
-  if (video && !/^data:video\/[\w.+-]+;base64,/.test(video)) return res.status(400).json({ error: 'El archivo no es un vídeo.' });
-  if (video.length > MAX_VIDEO) return res.status(413).json({ error: 'El vídeo pesa más de 12 MB. Recórtalo o grábalo en menor calidad.' });
-  if (!url && !texto && !video) return res.status(400).json({ error: 'Pega un enlace, sube un vídeo o escribe el texto de la receta.' });
-
+  let archivo = null;
   try {
+    const { url = '', texto = '', video = '', etiquetas = [] } = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
+    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'El enlace no es válido.' });
+    // Ruta dentro del bucket: <id del usuario>/<uuid>.<ext>. Supabase comprueba que la carpeta sea suya.
+    if (video && !/^[\w-]+\/[\w-]+\.\w+$/.test(video)) return res.status(400).json({ error: 'El vídeo no es válido.' });
+    if (!url && !texto && !video) return res.status(400).json({ error: 'Pega un enlace, sube un vídeo o escribe el texto de la receta.' });
+
     const fuenteUrl = url ? await resolverCorto(url) : '';
     const meta = fuenteUrl ? await metadatos(fuenteUrl) : {};
     const imagen = meta.imagen ? await aDataURL(meta.imagen) : null;
@@ -75,24 +82,67 @@ export default async function handler(req, res) {
       });
     }
 
-    const receta = await gemini({ meta, texto: texto.slice(0, 8000), imagen, video });
+    if (video) archivo = await subirAGemini(...(await descargarVideo(video, req.headers.authorization)));
+    const usadas = [etiquetas].flat().filter(e => typeof e === 'string').slice(0, 200);
+    const receta = await gemini({ meta, texto: texto.slice(0, 8000), imagen, video: archivo, etiquetas: usadas });
     if (!receta.es_receta) return res.status(422).json({ error: receta.nota || 'Eso no parece una receta.' });
 
-    res.status(200).json({ ...receta, video_url: fuenteUrl, autor_video: meta.autor ?? '', imagen });
+    // El texto original se guarda con la receta: si el vídeo desaparece, queda la fuente.
+    const fuente_texto = [meta.texto, texto].filter(Boolean).join('\n\n').slice(0, 20000);
+    res.status(200).json({ ...receta, video_url: fuenteUrl, autor_video: meta.autor ?? '', fuente_texto, imagen });
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: err.publico ?? `No se ha podido importar. Detalle: ${err.message.slice(0, 300)}` });
+  } finally {
+    // Gemini lo borraría a las 48 h; mejor no dejarlo allí.
+    if (archivo) await fetch(`${GEMINI}/v1beta/${archivo.name}`, { method: 'DELETE', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY } }).catch(() => {});
   }
 }
 
-// Con Supabase configurado, solo un usuario con sesión puede gastar cuota de la IA.
-export async function autorizado(req) {
-  const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
-  if (!SUPABASE_URL) return true;
+// Solo un usuario con sesión puede gastar cuota de la IA y, si está ALLOWED_EMAILS, solo esos correos.
+async function autorizado(req) {
+  const { SUPABASE_URL, SUPABASE_ANON_KEY, ALLOWED_EMAILS = '' } = process.env;
   const auth = req.headers.authorization;
   if (!auth) return false;
   const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: auth } });
-  return r.ok;
+  if (!r.ok) return false;
+  const { email = '' } = await r.json();
+  const permitidos = ALLOWED_EMAILS.split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+  return !permitidos.length || permitidos.includes(email.toLowerCase());
+}
+
+// Descarga el vídeo del bucket privado con la sesión del usuario (si no es suyo, Supabase dice 400/404).
+async function descargarVideo(ruta, auth) {
+  const r = await fetch(`${process.env.SUPABASE_URL}/storage/v1/object/authenticated/videos/${ruta}`, {
+    headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: auth },
+  });
+  if (!r.ok) throw Object.assign(new Error(`Storage ${r.status}`), { publico: 'No se ha podido leer el vídeo subido. Prueba a subirlo otra vez.' });
+  return [Buffer.from(await r.arrayBuffer()), r.headers.get('content-type')?.split(';')[0] || 'video/mp4'];
+}
+
+// API de archivos de Gemini: subida "resumable" en dos pasos y espera a que termine de procesarlo.
+async function subirAGemini(buf, mime) {
+  const key = { 'x-goog-api-key': process.env.GEMINI_API_KEY };
+  const inicio = await fetch(`${GEMINI}/upload/v1beta/files`, {
+    method: 'POST',
+    headers: {
+      ...key, 'Content-Type': 'application/json', 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start',
+      'X-Goog-Upload-Header-Content-Length': String(buf.length), 'X-Goog-Upload-Header-Content-Type': mime,
+    },
+    body: JSON.stringify({ file: { display_name: 'receta' } }),
+  });
+  const destino = inicio.headers.get('x-goog-upload-url');
+  if (!destino) throw new Error(`Gemini no acepta el vídeo (${inicio.status}): ${await inicio.text()}`);
+  const subida = await fetch(destino, { method: 'POST', headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' }, body: buf });
+  let { file } = await subida.json();
+  for (let i = 0; file?.state === 'PROCESSING' && i < 45; i++) {
+    await new Promise(ok => setTimeout(ok, 2000));
+    file = await (await fetch(`${GEMINI}/v1beta/${file.name}`, { headers: key })).json();
+  }
+  if (file?.state !== 'ACTIVE') {
+    throw Object.assign(new Error(`Vídeo en Gemini: ${file?.state}`), { publico: 'La IA no ha podido procesar el vídeo. Prueba con un mp4 más corto.' });
+  }
+  return file;
 }
 
 // vm.tiktok.com/xxx, tiktok.com/t/xxx → URL completa
@@ -204,13 +254,14 @@ const enLinea = dataUrl => {
   return { inline_data: { mime_type: mime, data } };
 };
 
-async function gemini({ meta, texto, imagen, video }) {
+async function gemini({ meta, texto, imagen, video, etiquetas }) {
   const parts = [{ text: PROMPT }];
   if (meta.texto) parts.push({ text: `DESCRIPCIÓN / TEXTO DE LA FUENTE:\n${meta.texto}` });
   if (meta.receta) parts.push({ text: `RECETA ESTRUCTURADA DE LA WEB:\n${meta.receta}` });
   if (texto) parts.push({ text: `TEXTO DEL USUARIO:\n${texto}` });
+  if (etiquetas.length) parts.push({ text: `ETIQUETAS QUE YA USO:\n${etiquetas.join(', ')}` });
   if (imagen) parts.push(enLinea(imagen));
-  if (video) parts.push(enLinea(video));
+  if (video) parts.push({ file_data: { mime_type: video.mimeType, file_uri: video.uri } });
   // Gemini puede ver vídeos públicos de YouTube directamente desde el enlace.
   if (meta.youtube && !video) parts.push({ file_data: { file_uri: meta.youtube } });
 
@@ -224,7 +275,7 @@ async function gemini({ meta, texto, imagen, video }) {
   let r;
   for (const modelo of MODELOS) {
     for (let intento = 0; intento < 2; intento++) {
-      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      r = await fetch(`${GEMINI}/v1beta/models/${modelo}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
         body,

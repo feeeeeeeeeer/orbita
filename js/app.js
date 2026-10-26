@@ -1,6 +1,7 @@
 import * as store from './store.js';
 import { MOMENTOS, TIPOS } from './store.js';
 import { juntarIngredientes, escalar } from './lista.js';
+import { videoEmbed, claveEnlace, primerEnlace } from './enlaces.js';
 
 const $app = document.getElementById('app');
 const $auth = document.getElementById('authBtn');
@@ -44,26 +45,9 @@ const FRASE_AHORA = {
   desayuno: 'Toca desayunar.', comida: 'Hora de comer.', merienda: 'Algo para merendar.', cena: '¿Qué cenamos?',
 };
 
-// Convierte el enlace de un vídeo en la URL de su reproductor embebido.
-export function videoEmbed(url) {
-  if (!url) return null;
-  let m;
-  if ((m = url.match(/tiktok\.com\/.*\/video\/(\d+)/))) return { src: `https://www.tiktok.com/player/v1/${m[1]}?description=0&music_info=0`, red: 'TikTok', vertical: true };
-  if ((m = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})/))) return { src: `https://www.youtube-nocookie.com/embed/${m[1]}`, red: 'YouTube', vertical: url.includes('/shorts/') };
-  if ((m = url.match(/instagram\.com\/(?:reel|p)\/([\w-]+)/))) return { src: `https://www.instagram.com/reel/${m[1]}/embed`, red: 'Instagram', vertical: true };
-  return null;
-}
-
 function redDe(url) {
   try { return new URL(url).hostname.replace(/^www\.|^vm\.|^m\./, '').split('.')[0]; } catch { return 'vídeo'; }
 }
-
-const aDataURL = archivo => new Promise((ok, ko) => {
-  const fr = new FileReader();
-  fr.onload = () => ok(fr.result);
-  fr.onerror = () => ko(new Error('No se ha podido leer el vídeo.'));
-  fr.readAsDataURL(archivo);
-});
 
 // Saca un fotograma del vídeo (al segundo 1) para usarlo como foto de la receta.
 async function fotograma(archivo) {
@@ -77,6 +61,32 @@ async function fotograma(archivo) {
   return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85));
 }
 
+// Una receta está probada si alguna vez la has marcado como hecha en el calendario.
+async function recetasConEstado() {
+  const [recetas, comidas] = await Promise.all([store.list(), store.comidas()]);
+  const hechas = new Set(comidas.filter(c => c.hecha).map(c => c.receta_id));
+  return recetas.map(r => ({ ...r, probada: hechas.has(r.id) }));
+}
+
+// Modo cocina: que la pantalla no se apague. El navegador suelta el bloqueo al cambiar de app,
+// así que al volver se pide otra vez.
+let bloqueo = null;
+async function pantallaEncendida(on) {
+  if (!on) { await bloqueo?.release(); bloqueo = null; return; }
+  bloqueo = await navigator.wakeLock?.request('screen').catch(() => null);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && document.querySelector('.receta--cocina')) pantallaEncendida(true);
+});
+
+function descargar(nombre, datos) {
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([JSON.stringify(datos, null, 2)], { type: 'application/json' })), download: nombre,
+  });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /* ---------- componentes ---------- */
 
 // Las fotos solo aparecen si el usuario ha elegido una; sin foto no se reserva hueco.
@@ -86,7 +96,8 @@ function chips(r) {
   return `<span class="chip chip--${r.tipo}">${ETIQUETA_TIPO[r.tipo]}</span>
     <span class="chip">${cap(r.momento)}</span>
     ${r.tiempo_min ? `<span class="chip">${r.tiempo_min} min</span>` : ''}
-    ${r.video_url ? `<span class="chip chip--video">Vídeo</span>` : ''}`;
+    ${r.video_url || r.video_archivo ? `<span class="chip chip--video">Vídeo</span>` : ''}
+    ${r.probada === false ? `<span class="chip chip--probar">Por probar</span>` : ''}`;
 }
 
 const tarjeta = r => `
@@ -111,28 +122,29 @@ const estanteria = (titulo, recetas, enlace) => !recetas.length ? '' : `
 /* ---------- vistas ---------- */
 
 async function vistaInicio() {
-  const recetas = await store.list();
+  const recetas = await recetasConEstado();
   const ahora = momentoAhora();
   const n = t => recetas.filter(r => r.tipo === t).length;
 
   $app.innerHTML = `
     <section class="hero">
       <h1 class="hero__title">Sartén.</h1>
-      <p class="hero__sub">Todo lo que cocino, en un sitio. Del táper del lunes a la hamburguesa del viernes.</p>
+      <p class="hero__sub">Lo que veo en TikTok, Instagram y la web, listo para cocinar.</p>
       <div class="hero__ctas">
         <a class="btn btn--primary" href="#/nueva">Añadir receta</a>
-        <a class="link-more" href="#/explorar">Explorar recetas</a>
+        <a class="link-more" href="#/explorar">Ver mis recetas</a>
       </div>
     </section>
 
     ${recetas.length ? '' : `
       <section class="empty wrap">
         <h2>Aún no hay recetas.</h2>
-        <p>Pega el enlace de un TikTok y la IA saca los ingredientes y los pasos por ti.</p>
+        <p>Comparte un vídeo de TikTok o Instagram con Sartén, o pega el enlace, y la IA saca los ingredientes y los pasos.</p>
         <a class="btn btn--primary" href="#/nueva">Añadir la primera</a>
       </section>`}
 
     ${estanteria(FRASE_AHORA[ahora], recetas.filter(r => r.momento === ahora), `#/explorar?m=${ahora}`)}
+    ${estanteria('Por probar', recetas.filter(r => !r.probada), '#/explorar?s=probar')}
 
     ${recetas.length ? `
     <section class="tiles wrap">
@@ -154,43 +166,64 @@ async function vistaInicio() {
 }
 
 async function vistaExplorar(q) {
-  const recetas = await store.list();
-  let m = q.get('m') || '', t = q.get('t') || '', texto = q.get('q') || '';
+  const recetas = await recetasConEstado();
+  let m = q.get('m') || '', t = q.get('t') || '', s = q.get('s') || '', e = q.get('e') || '', texto = q.get('q') || '';
+  const etiquetas = [...new Set(recetas.flatMap(r => r.etiquetas ?? []))].sort((a, b) => a.localeCompare(b, 'es'));
+  const NOMBRE_FILTRO = { m: 'Momento del día', t: 'Tipo', s: 'Estado' };
 
   const seg = (name, value, opciones) => `
-    <div class="segmented" role="radiogroup" aria-label="${name === 'm' ? 'Momento del día' : 'Tipo'}">
+    <div class="segmented" role="radiogroup" aria-label="${NOMBRE_FILTRO[name]}">
       ${opciones.map(([v, l]) => `
         <label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${l}</span></label>`).join('')}
     </div>`;
 
   $app.innerHTML = `
     <section class="page-head wrap">
-      <h1>Explorar</h1>
-      <input class="search" type="search" placeholder="Buscar por nombre o ingrediente" value="${esc(texto)}" aria-label="Buscar">
+      <h1>Recetas</h1>
+      <input class="search" type="search" placeholder="Nombre, ingrediente, etiqueta o @autor" value="${esc(texto)}" aria-label="Buscar">
       <div class="filters">
         ${seg('m', m, [['', 'Todo'], ...MOMENTOS.map(x => [x, cap(x)])])}
         ${seg('t', t, [['', 'Todas'], ['sana', 'Sanas'], ['gocheo', 'Gocheo']])}
+        ${seg('s', s, [['', 'Todas'], ['probar', 'Por probar'], ['probada', 'Probadas']])}
       </div>
+      ${etiquetas.length ? `
+      <div class="etiquetas" role="group" aria-label="Etiquetas">${etiquetas.map(x => `
+        <button type="button" class="etiqueta" data-etiqueta="${esc(x)}" aria-pressed="${x === e}">#${esc(x)}</button>`).join('')}
+      </div>` : ''}
     </section>
-    <section class="grid wrap" id="grid"></section>`;
+    <section class="grid wrap" id="grid"></section>
+    <section class="respaldo wrap">
+      <p>${recetas.length} ${recetas.length === 1 ? 'receta guardada' : 'recetas guardadas'}.</p>
+      <button class="btn btn--secondary" type="button" id="exportar">Descargar copia de seguridad</button>
+    </section>`;
 
   const pintar = () => {
     const needle = normalizarTexto(texto);
     const res = recetas.filter(r =>
-      (!m || r.momento === m) && (!t || r.tipo === t) &&
-      (!needle || normalizarTexto(r.titulo + ' ' + r.ingredientes.join(' ')).includes(needle)));
+      (!m || r.momento === m) && (!t || r.tipo === t) && (!s || (s === 'probada') === r.probada) &&
+      (!e || r.etiquetas?.includes(e)) &&
+      (!needle || normalizarTexto([r.titulo, r.descripcion, r.autor_video, ...r.ingredientes, ...(r.etiquetas ?? [])].join(' ')).includes(needle)));
     document.getElementById('grid').innerHTML = res.length
       ? res.map(tarjeta).join('')
       : `<p class="grid__empty">No hay recetas con estos filtros.</p>`;
-    const p = new URLSearchParams(Object.entries({ m, t, q: texto }).filter(([, v]) => v));
+    const p = new URLSearchParams(Object.entries({ m, t, s, e, q: texto }).filter(([, v]) => v));
     history.replaceState(null, '', `#/explorar${p.size ? '?' + p : ''}`);
   };
 
-  $app.querySelector('.search').addEventListener('input', e => { texto = e.target.value; pintar(); });
-  $app.querySelectorAll('.segmented input').forEach(i => i.addEventListener('change', e => {
-    e.target.name === 'm' ? (m = e.target.value) : (t = e.target.value);
+  $app.querySelector('.search').addEventListener('input', ev => { texto = ev.target.value; pintar(); });
+  $app.querySelectorAll('.segmented input').forEach(i => i.addEventListener('change', ev => {
+    ({ m: () => (m = ev.target.value), t: () => (t = ev.target.value), s: () => (s = ev.target.value) })[ev.target.name]();
     pintar();
   }));
+  $app.querySelectorAll('[data-etiqueta]').forEach(b => b.addEventListener('click', () => {
+    e = e === b.dataset.etiqueta ? '' : b.dataset.etiqueta;
+    $app.querySelectorAll('[data-etiqueta]').forEach(x => x.setAttribute('aria-pressed', x.dataset.etiqueta === e));
+    pintar();
+  }));
+  document.getElementById('exportar').addEventListener('click', async () => {
+    descargar(`sarten-${hoy()}.json`, await store.copiaDeSeguridad());
+    toast('Copia descargada');
+  });
   pintar();
 }
 
@@ -198,13 +231,25 @@ async function vistaReceta(id) {
   const r = await store.get(id);
   if (!r) return vistaNoEncontrada();
   const v = videoEmbed(r.video_url);
-  const hechas = (await store.comidas()).filter(c => c.receta_id === r.id && c.hecha).map(c => c.fecha).sort();
-  const enLista = extrasLista().includes(r.id);
+  const [comidas, lista, archivo] = await Promise.all([
+    store.comidas(),
+    store.getLista().catch(() => ({ extras: [] })),
+    // El vídeo guardado no caduca ni desaparece como el de la red social: si está, manda.
+    r.video_archivo ? store.urlVideo(r.video_archivo).catch(() => null) : null,
+  ]);
+  const hechas = comidas.filter(c => c.receta_id === r.id && c.hecha).map(c => c.fecha).sort();
+  let enLista = lista.extras.includes(r.id);
+  const reproductor = archivo
+    ? `<div class="video video--vertical"><video src="${esc(archivo)}" controls playsinline preload="metadata"></video></div>`
+    : v ? `<div class="video ${v.vertical ? 'video--vertical' : ''}">
+        <iframe src="${esc(v.src)}" title="Vídeo original en ${v.red}" loading="lazy"
+          allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>` : '';
 
   $app.innerHTML = `
     <article class="receta">
       <header class="receta__hero wrap">
-        <div class="chips">${chips(r)}</div>
+        <div class="chips">${chips({ ...r, probada: hechas.length > 0 })}
+          ${(r.etiquetas ?? []).map(x => `<a class="chip chip--etiqueta" href="#/explorar?e=${encodeURIComponent(x)}">#${esc(x)}</a>`).join('')}</div>
         <h1>${esc(r.titulo)}</h1>
         ${r.descripcion ? `<p class="receta__desc">${esc(r.descripcion)}</p>` : ''}
         <p class="receta__meta">
@@ -215,7 +260,8 @@ async function vistaReceta(id) {
           ? `La has hecho ${hechas.length === 1 ? 'una vez' : `${hechas.length} veces`}, la última el ${fechaCorta(hechas.at(-1))}.`
           : 'Aún no la has hecho.'}</p>
         <div class="receta__plan">
-          <button class="btn btn--primary" type="button" id="hechaHoy">La he hecho hoy</button>
+          <button class="btn btn--primary" type="button" id="cocinar" aria-pressed="false">Modo cocina</button>
+          <button class="btn btn--secondary" type="button" id="hechaHoy">La he hecho hoy</button>
           <details class="planificar">
             <summary class="btn btn--secondary">Planificar</summary>
             <form id="fPlan" class="planificar__form">
@@ -228,12 +274,10 @@ async function vistaReceta(id) {
         </div>
       </header>
 
-      ${r.foto_url || v ? `
-      <div class="receta__media wrap ${r.foto_url && v ? 'receta__media--video' : ''}">
+      ${r.foto_url || reproductor ? `
+      <div class="receta__media wrap ${r.foto_url && reproductor ? 'receta__media--video' : ''}">
         ${foto(r, 'receta__foto')}
-        ${v ? `<div class="video ${v.vertical ? 'video--vertical' : ''}">
-          <iframe src="${esc(v.src)}" title="Vídeo original en ${v.red}" loading="lazy"
-            allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>` : ''}
+        ${reproductor}
       </div>` : ''}
 
       <div class="receta__body wrap">
@@ -256,22 +300,43 @@ async function vistaReceta(id) {
         </section>
       </div>
 
-      ${usuario ? `
+      <section class="notas wrap">
+        <h2>Mis notas</h2>
+        <textarea id="notas" rows="3" placeholder="Qué cambiarías la próxima vez, con qué la acompañaste…" aria-label="Mis notas">${esc(r.notas)}</textarea>
+      </section>
+
+      ${r.fuente_texto ? `
+      <details class="fuente wrap">
+        <summary>Texto original</summary>
+        <p>${esc(r.fuente_texto)}</p>
+      </details>` : ''}
+
       <footer class="receta__acciones wrap">
         <a class="btn btn--secondary" href="#/editar/${esc(r.id)}">Editar</a>
         <button class="btn btn--danger" type="button" id="borrar">Eliminar</button>
-      </footer>` : ''}
+      </footer>
     </article>`;
 
   document.title = `${r.titulo} | Sartén`;
+  const art = $app.querySelector('.receta');
   let raciones = r.raciones;
   $app.querySelectorAll('[data-raciones]').forEach(b => b.addEventListener('click', () => {
     raciones = Math.max(1, raciones + Number(b.dataset.raciones));
     document.getElementById('nRaciones').textContent = `${raciones} ${raciones === 1 ? 'ración' : 'raciones'}`;
     $app.querySelectorAll('.ingredientes li span').forEach((el, i) => { el.textContent = escalar(r.ingredientes[i], raciones / r.raciones); });
   }));
+  document.getElementById('cocinar').addEventListener('click', e => {
+    const on = art.classList.toggle('receta--cocina');
+    e.target.setAttribute('aria-pressed', on);
+    pantallaEncendida(on);
+    toast(on ? 'Modo cocina: la pantalla no se apaga. Toca un paso para tacharlo.' : 'Modo cocina desactivado');
+    if (on) art.querySelector('.receta__body').scrollIntoView({ behavior: 'smooth' });
+  });
+  art.querySelector('.pasos ol').addEventListener('click', e => {
+    if (art.classList.contains('receta--cocina')) e.target.closest('li')?.classList.toggle('paso--hecho');
+  });
   document.getElementById('hechaHoy').addEventListener('click', async () => {
-    await store.addComida({ fecha: hoy(), momento: momentoAhora(), receta_id: r.id, hecha: true });
+    await store.addComida({ fecha: hoy(), momento: r.momento, receta_id: r.id, hecha: true });
     toast('Apuntada en el calendario de hoy');
     vistaReceta(id);
   });
@@ -282,14 +347,24 @@ async function vistaReceta(id) {
     toast(`Añadida al ${diaSemana(fecha)} ${fechaCorta(fecha)}`);
     e.target.closest('details').open = false;
   });
-  document.getElementById('aLista').addEventListener('click', e => {
-    const dentro = extrasLista().includes(r.id);
-    guardarExtras(dentro ? extrasLista().filter(x => x !== r.id) : [...extrasLista(), r.id]);
-    e.target.setAttribute('aria-pressed', !dentro);
-    e.target.textContent = dentro ? 'Añadir a la lista' : 'En la lista de la compra';
-    toast(dentro ? 'Quitada de la lista' : 'Añadida a la lista de la compra');
+  document.getElementById('aLista').addEventListener('click', async e => {
+    const extras = enLista ? lista.extras.filter(x => x !== r.id) : [...lista.extras, r.id];
+    await store.saveLista({ extras });
+    lista.extras = extras;
+    enLista = !enLista;
+    e.target.setAttribute('aria-pressed', enLista);
+    e.target.textContent = enLista ? 'En la lista de la compra' : 'Añadir a la lista';
+    toast(enLista ? 'Añadida a la lista de la compra' : 'Quitada de la lista');
   });
-  document.getElementById('borrar')?.addEventListener('click', async () => {
+  document.getElementById('notas').addEventListener('change', async e => {
+    try {
+      await store.actualizar(r.id, { notas: e.target.value.trim() });
+      toast('Nota guardada');
+    } catch (err) {
+      toast(`No se ha guardado la nota: ${err.message}`);
+    }
+  });
+  document.getElementById('borrar').addEventListener('click', async () => {
     if (!confirm(`¿Eliminar «${r.titulo}»? No se puede deshacer.`)) return;
     await store.remove(r.id);
     toast('Receta eliminada');
@@ -297,12 +372,13 @@ async function vistaReceta(id) {
   });
 }
 
-async function vistaFormulario(id) {
-  if (!usuario) return vistaEntrar();
-  const r = id ? await store.get(id) : null;
+async function vistaFormulario(id, q = new URLSearchParams()) {
+  const [r, todas] = await Promise.all([id ? store.get(id) : null, store.list()]);
   if (id && !r) return vistaNoEncontrada();
-  const x = r ?? { momento: momentoAhora(), tipo: 'sana', ingredientes: [], pasos: [] };
-  let fotoNueva = null, fotoUrl = null;
+  const x = r ?? { momento: momentoAhora(), tipo: 'sana', ingredientes: [], pasos: [], etiquetas: [] };
+  const usadas = [...new Set(todas.flatMap(y => y.etiquetas ?? []))];
+  // fuente: texto original y vídeo guardado que trae la importación; se guardan con la receta.
+  let fotoNueva = null, fotoUrl = null, fuente = {};
 
   const radios = (name, opciones, actual) => `
     <div class="segmented" role="radiogroup">
@@ -317,14 +393,14 @@ async function vistaFormulario(id) {
     ${r ? '' : `
     <section class="importar wrap wrap--narrow">
       <h2>Importar con IA</h2>
-      <p>Pega el enlace de un vídeo de TikTok, Instagram o YouTube, o de cualquier web de recetas. La IA rellena el formulario y tú revisas antes de guardar.</p>
+      <p>Comparte el vídeo con Sartén desde TikTok o Instagram, o pega aquí el enlace (también de YouTube o de cualquier web de recetas). La IA rellena el formulario y tú revisas antes de guardar.</p>
       <form id="fImportar" class="importar__form">
         <input type="url" name="url" placeholder="https://www.tiktok.com/@usuario/video/…" aria-label="Enlace del vídeo o la web">
         <button class="btn btn--primary" type="submit">Importar</button>
         <details>
           <summary>¿La receta solo se dice hablando en el vídeo?</summary>
           <div class="importar__extra">
-            <label class="field"><span>Sube el vídeo <small>hasta 12 MB; la IA lo ve y lo escucha</small></span>
+            <label class="field"><span>Sube el vídeo <small>hasta 50 MB; la IA lo ve y lo escucha, y se guarda con la receta</small></span>
               <input type="file" name="video" accept="video/*"></label>
             <label class="field"><span>O pega el texto <small>lo que dice el vídeo, un comentario, tus notas…</small></span>
               <textarea name="texto" rows="4"></textarea></label>
@@ -341,7 +417,6 @@ async function vistaFormulario(id) {
         </label>
         <input id="inFoto" type="file" accept="image/*" hidden>
         <div class="form__foto-acciones">
-          <button class="btn btn--secondary" type="button" id="buscarFoto">Buscar foto en internet</button>
           <button class="btn btn--danger" type="button" id="quitarFoto" ${x.foto_url ? '' : 'hidden'}>Quitar foto</button>
         </div>
         <div class="fotos-web" id="fotosWeb" hidden></div>
@@ -359,6 +434,9 @@ async function vistaFormulario(id) {
         <label class="field"><span>Minutos</span><input name="tiempo_min" type="number" min="1" inputmode="numeric" value="${esc(x.tiempo_min)}"></label>
         <label class="field"><span>Raciones</span><input name="raciones" type="number" min="1" inputmode="numeric" value="${esc(x.raciones)}"></label>
       </div>
+
+      <label class="field"><span>Etiquetas <small>separadas por comas</small></span>
+        <input name="etiquetas" value="${esc((x.etiquetas ?? []).join(', '))}" placeholder="pollo, airfryer, táper" autocapitalize="none"></label>
 
       <label class="field"><span>Ingredientes <small>uno por línea</small></span>
         <textarea name="ingredientes" rows="7" required>${esc(x.ingredientes.join('\n'))}</textarea></label>
@@ -404,30 +482,8 @@ async function vistaFormulario(id) {
       <div class="fotos-web__grid"><button type="button" id="usarSugerida" aria-label="Usar esta imagen"><img src="${esc(src)}" alt=""></button></div>`;
     document.getElementById('usarSugerida').addEventListener('click', () => { usar(); web.hidden = true; });
   };
-  document.getElementById('buscarFoto').addEventListener('click', async e => {
-    const q = f.elements.titulo.value.trim();
-    web.hidden = false;
-    if (!q) { web.innerHTML = '<p>Escribe primero el nombre de la receta.</p>'; return f.elements.titulo.focus(); }
-    e.target.disabled = true;
-    web.innerHTML = '<p>Buscando fotos…</p>';
-    try {
-      const fotos = await store.buscarFotos(q);
-      web.innerHTML = fotos.length ? `
-        <div class="fotos-web__grid">${fotos.map((x, i) => `
-          <button type="button" data-i="${i}" aria-label="Usar foto de ${esc(x.autor)}"><img src="${esc(x.thumb)}" alt="" loading="lazy"></button>`).join('')}
-        </div>
-        <p>Fotos de <a href="https://www.pexels.com" target="_blank" rel="noopener">Pexels</a>. Toca una para usarla.</p>`
-        : '<p>No hay fotos para ese nombre. Prueba con algo más general, como «hamburguesa».</p>';
-      web.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => {
-        ponerUrl(fotos[b.dataset.i].src);
-        web.hidden = true;
-      }));
-    } catch (err) {
-      web.innerHTML = `<p>${esc(err.message)}</p>`;
-    } finally {
-      e.target.disabled = false;
-    }
-  });
+
+  const yaGuardada = u => u && todas.find(y => y.video_url && claveEnlace(y.video_url) === claveEnlace(u));
 
   document.getElementById('fImportar')?.addEventListener('submit', async e => {
     e.preventDefault();
@@ -438,19 +494,30 @@ async function vistaFormulario(id) {
       estado.textContent = 'Pega un enlace, sube un vídeo o escribe el texto de la receta.';
       return estado.classList.add('importar__estado--error');
     }
-    if (archivo?.size > 12e6) {
-      estado.textContent = 'El vídeo pesa más de 12 MB. Recórtalo o grábalo en menor calidad.';
+    if (archivo?.size > 50e6) {
+      estado.textContent = 'El vídeo pesa más de 50 MB. Recórtalo o grábalo en menor calidad.';
       return estado.classList.add('importar__estado--error');
     }
+    const antes = yaGuardada(url);
+    if (antes && !confirm(`Ya tienes «${antes.titulo}» guardada de este enlace. ¿Importarla otra vez?`)) {
+      location.hash = `#/receta/${antes.id}`;
+      return;
+    }
     btn.disabled = true;
-    estado.textContent = archivo ? 'Viendo el vídeo… puede tardar hasta un minuto.' : 'Leyendo y preparando la receta…';
+    let video = '';
     try {
-      const video = archivo ? await aDataURL(archivo) : '';
-      const d = await store.importar({ url, texto, video });
+      estado.textContent = archivo ? 'Subiendo el vídeo…' : 'Leyendo y preparando la receta…';
+      // ponytail: si subes un vídeo y luego no guardas la receta, se queda en el bucket sin dueño.
+      // Limpiar huérfanos si algún día el espacio aprieta (1 GB gratis).
+      video = archivo ? await store.subirVideo(archivo) : '';
+      if (archivo) estado.textContent = 'Viendo el vídeo… puede tardar hasta un minuto.';
+      const d = await store.importar({ url, texto, video, etiquetas: usadas });
+      fuente = { fuente_texto: d.fuente_texto ?? '', video_archivo: video };
       const set = (k, v) => { if (v != null && v !== '') f.elements[k].value = v; };
       set('titulo', d.titulo); set('descripcion', d.descripcion);
       set('tiempo_min', d.tiempo_min); set('raciones', d.raciones);
       set('ingredientes', d.ingredientes?.join('\n')); set('pasos', d.pasos?.join('\n'));
+      set('etiquetas', d.etiquetas?.join(', '));
       set('video_url', d.video_url); set('autor_video', d.autor_video);
       if (MOMENTOS.includes(d.momento)) f.elements.momento.value = d.momento;
       if (TIPOS.includes(d.tipo)) f.elements.tipo.value = d.tipo;
@@ -459,9 +526,13 @@ async function vistaFormulario(id) {
           : archivo ? await store.resizeImage(await fotograma(archivo)) : null;
         if (blob) sugerirFoto(URL.createObjectURL(blob), () => ponerFoto(blob));
       } catch { /* sin imagen legible: se puede subir una foto a mano */ }
-      estado.textContent = d.nota || 'Listo. Revisa los datos y guarda.';
-      estado.classList.add(d.nota ? 'importar__estado--aviso' : 'importar__estado--ok');
+      // Un enlace corto (vm.tiktok.com/…) solo se sabe que está repetido después de resolverlo.
+      const repetida = !antes && yaGuardada(d.video_url);
+      const aviso = [repetida && `Ojo: ya tenías «${repetida.titulo}» de este vídeo.`, d.nota].filter(Boolean).join(' ');
+      estado.textContent = aviso || 'Listo. Revisa los datos y guarda.';
+      estado.classList.add(aviso ? 'importar__estado--aviso' : 'importar__estado--ok');
     } catch (err) {
+      if (video) store.borrarVideo(video);
       estado.textContent = err.message;
       estado.classList.add('importar__estado--error');
     } finally {
@@ -480,10 +551,11 @@ async function vistaFormulario(id) {
     const d = Object.fromEntries(new FormData(f));
     const lineas = s => s.split('\n').map(l => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
     const receta = {
-      ...(r ?? {}),
+      ...(r ?? {}), ...fuente,
       titulo: d.titulo.trim(), descripcion: d.descripcion.trim(),
       momento: d.momento, tipo: d.tipo,
       tiempo_min: +d.tiempo_min || null, raciones: +d.raciones || null,
+      etiquetas: [...new Set(d.etiquetas.split(',').map(s => s.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))],
       ingredientes: lineas(d.ingredientes), pasos: lineas(d.pasos),
       video_url: d.video_url.trim(), autor_video: d.autor_video,
       foto_url: fotoUrl ?? r?.foto_url ?? '',
@@ -499,6 +571,16 @@ async function vistaFormulario(id) {
       btn.disabled = false;
     }
   });
+
+  // Llega compartido desde otra app (o desde el Atajo de iOS): importa sin más clics.
+  if (!r && (q.get('url') || q.get('texto'))) {
+    const fi = document.getElementById('fImportar');
+    fi.url.value = q.get('url') ?? '';
+    fi.texto.value = q.get('texto') ?? '';
+    fi.querySelector('details').open = !!q.get('texto');
+    history.replaceState(null, '', '#/nueva');
+    fi.requestSubmit();
+  }
 }
 
 /* ---------- semana: plan y registro ---------- */
@@ -644,31 +726,31 @@ async function rellenarHuecos(dias, recetas, plan) {
   return n;
 }
 
-/* ---------- lista de la compra ---------- */
-
-// Recetas sueltas añadidas a mano a la lista (por usuario y navegador).
-const claveExtras = () => `sarten.lista.extra.${usuario?.id ?? 'demo'}`;
-const extrasLista = () => JSON.parse(localStorage.getItem(claveExtras()) ?? '[]');
-const guardarExtras = ids => localStorage.setItem(claveExtras(), JSON.stringify(ids));
+/* ---------- lista de la compra (guardada en Supabase: la misma en el móvil y en el ordenador) ---------- */
 
 async function vistaLista(q) {
   const lunes = semanaValida(q.get('d'));
   const h = hoy();
-  const [recetas, plan] = await Promise.all([store.list(), store.comidas(lunes, sumarDias(lunes, 6))]);
+  const [recetas, plan, lista] = await Promise.all([store.list(), store.comidas(lunes, sumarDias(lunes, 6)), store.getLista()]);
   const porId = new Map(recetas.map(r => [r.id, r]));
   // Lo planificado que aún no has cocinado, más las recetas sueltas.
   const planificadas = plan.filter(c => !c.hecha && c.fecha >= h && porId.has(c.receta_id)).map(c => porId.get(c.receta_id));
-  const extras = extrasLista().map(id => porId.get(id)).filter(Boolean);
+  const extras = lista.extras.map(id => porId.get(id)).filter(Boolean);
   const incluidas = [...planificadas, ...extras];
   // 0 = cantidades tal cual vienen en cada receta; N = cada comida escalada a N personas.
-  const clavePersonas = `sarten.lista.personas.${usuario?.id ?? 'demo'}`;
-  const personas = Number(localStorage.getItem(clavePersonas)) || 0;
+  const personas = lista.personas;
   const factor = r => (personas && r.raciones ? personas / r.raciones : 1);
   const items = juntarIngredientes(incluidas.flatMap(r => r.ingredientes.map(texto => ({ texto, receta: r.titulo, factor: factor(r) }))));
 
-  const claveMarcas = `sarten.lista.marcados.${usuario?.id ?? 'demo'}.${lunes}`;
-  const marcados = new Set(JSON.parse(localStorage.getItem(claveMarcas) ?? '[]'));
+  const marcados = new Set(lista.marcados[lunes] ?? []);
   const resumen = [...new Set(planificadas)];
+  // Se guardan las marcas de esta semana y de las cuatro anteriores; las viejas se descartan.
+  const guardarMarcados = () => {
+    const desde = sumarDias(lunesDe(h), -28);
+    const recientes = Object.entries(lista.marcados).filter(([k]) => k >= desde && k !== lunes);
+    lista.marcados = Object.fromEntries([...recientes, [lunes, [...marcados]]]);
+    return store.saveLista({ marcados: lista.marcados });
+  };
 
   $app.innerHTML = `
     <section class="page-head wrap wrap--narrow">
@@ -712,14 +794,14 @@ async function vistaLista(q) {
 
   $app.querySelectorAll('[data-clave]').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcados.add(c.dataset.clave) : marcados.delete(c.dataset.clave);
-    localStorage.setItem(claveMarcas, JSON.stringify([...marcados]));
+    guardarMarcados().catch(err => toast(`No se ha guardado: ${err.message}`));
   }));
-  document.getElementById('personas')?.addEventListener('change', e => {
-    localStorage.setItem(clavePersonas, e.target.value);
+  document.getElementById('personas')?.addEventListener('change', async e => {
+    await store.saveLista({ personas: Number(e.target.value) });
     vistaLista(q);
   });
-  $app.querySelectorAll('[data-quitar-extra]').forEach(b => b.addEventListener('click', () => {
-    guardarExtras(extrasLista().filter(id => id !== b.dataset.quitarExtra));
+  $app.querySelectorAll('[data-quitar-extra]').forEach(b => b.addEventListener('click', async () => {
+    await store.saveLista({ extras: lista.extras.filter(id => id !== b.dataset.quitarExtra) });
     vistaLista(q);
   }));
   document.getElementById('copiar')?.addEventListener('click', async () => {
@@ -733,136 +815,17 @@ async function vistaLista(q) {
   });
 }
 
-/* ---------- descubrir: platos de otros países (TheMealDB) ---------- */
-
-// API abierta y gratuita; la clave "1" es la de pruebas, válida para proyectos personales y educativos.
-const MEALDB = 'https://www.themealdb.com/api/json/v1/1/';
-async function mealdb(ruta) {
-  const r = await fetch(MEALDB + ruta).catch(() => null);
-  if (!r?.ok) throw new Error('No se ha podido conectar con TheMealDB. Comprueba la conexión y prueba otra vez.');
-  return r.json();
-}
-const platoMundo = async id => (await mealdb(`lookup.php?i=${encodeURIComponent(id)}`)).meals?.[0] ?? null;
-
-const PAISES = {
-  Algerian: 'Argelia', American: 'Estados Unidos', Argentinian: 'Argentina', Australian: 'Australia', British: 'Reino Unido',
-  Canadian: 'Canadá', Chinese: 'China', Croatian: 'Croacia', Dutch: 'Países Bajos', Egyptian: 'Egipto', Filipino: 'Filipinas',
-  French: 'Francia', Greek: 'Grecia', Indian: 'India', Irish: 'Irlanda', Italian: 'Italia', Jamaican: 'Jamaica',
-  Japanese: 'Japón', Kenyan: 'Kenia', Malaysian: 'Malasia', Mexican: 'México', Moroccan: 'Marruecos', Norwegian: 'Noruega',
-  Polish: 'Polonia', Portuguese: 'Portugal', Russian: 'Rusia', 'Saudi Arabian': 'Arabia Saudí', Slovakian: 'Eslovaquia',
-  Spanish: 'España', Syrian: 'Siria', Thai: 'Tailandia', Tunisian: 'Túnez', Turkish: 'Turquía', Ukrainian: 'Ucrania',
-  Uruguayan: 'Uruguay', Venezulan: 'Venezuela', Vietnamese: 'Vietnam',
-};
-const pais = a => PAISES[a] ?? a;
-
-const ingredientesPlato = m => Array.from({ length: 20 }, (_, i) => [m[`strMeasure${i + 1}`], m[`strIngredient${i + 1}`]])
-  .filter(([, ing]) => ing?.trim()).map(([medida, ing]) => `${medida?.trim() ?? ''} ${ing.trim()}`.trim());
-const pasosPlato = m => (m.strInstructions ?? '').split(/\r?\n+/)
-  .map(p => p.replace(/^\s*(?:step\s*\d+[:.]?|\d+[.)])\s*/i, '').trim()).filter(p => p.length > 3);
-const textoPlato = m => `Receta típica de ${pais(m.strArea)} (${m.strCategory}): ${m.strMeal}
-Ingredientes:
-${ingredientesPlato(m).map(x => `- ${x}`).join('\n')}
-Preparación:
-${pasosPlato(m).join('\n')}`;
-
-async function vistaDescubrir(q) {
-  const elegido = q.get('p') || 'Italian';
-  const [{ meals: areas }, { meals }] = await Promise.all([
-    mealdb('list.php?a=list'),
-    mealdb(`filter.php?a=${encodeURIComponent(elegido)}`),
-  ]);
-  const lista = areas.map(a => a.strArea).filter(a => a !== 'Unknown').sort((a, b) => pais(a).localeCompare(pais(b), 'es'));
-
-  $app.innerHTML = `
-    <section class="page-head wrap">
-      <h1>Descubrir</h1>
-      <p class="semana__ayuda">Platos típicos de ${lista.length} países, de la base de datos abierta TheMealDB. Vienen en inglés: al guardar uno en tus recetas, la IA lo traduce.</p>
-    </section>
-    <nav class="paises" aria-label="Países">${lista.map(a => `
-      <a class="pais" href="#/descubrir?p=${encodeURIComponent(a)}" ${a === elegido ? 'aria-current="page"' : ''}>${esc(pais(a))}</a>`).join('')}
-    </nav>
-    <section class="grid wrap">${(meals ?? []).map(m => `
-      <a class="card" href="#/descubrir/${esc(m.idMeal)}">
-        <img class="foto card__foto" src="${esc(m.strMealThumb)}" alt="" loading="lazy">
-        <div class="card__body"><h3 class="card__titulo">${esc(m.strMeal)}</h3></div>
-      </a>`).join('') || '<p class="grid__empty">No hay platos de este país.</p>'}
-    </section>`;
-  document.title = `Descubrir: ${pais(elegido)} | Sartén`;
-  requestAnimationFrame(() => $app.querySelector('.pais[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
-}
-
-async function vistaPlatoMundo(id) {
-  const m = await platoMundo(id);
-  if (!m) return vistaNoEncontrada();
-  $app.innerHTML = `
-    <article class="receta">
-      <header class="receta__hero wrap">
-        <div class="chips"><span class="chip">${esc(pais(m.strArea))}</span>${m.strCategory ? `<span class="chip">${esc(m.strCategory)}</span>` : ''}</div>
-        <h1>${esc(m.strMeal)}</h1>
-        <p class="receta__meta">
-          ${m.strYoutube ? `<a class="link-more" href="${esc(m.strYoutube)}" target="_blank" rel="noopener">Ver el vídeo en YouTube</a>` : ''}
-          ${m.strSource ? `<a class="link-more" href="${esc(m.strSource)}" target="_blank" rel="noopener">Receta original</a>` : ''}
-        </p>
-        <div class="receta__plan">
-          <button class="btn btn--primary" type="button" id="guardarPlato">Guardar en mis recetas</button>
-          <a class="btn btn--secondary" href="#/descubrir?p=${encodeURIComponent(m.strArea)}">Más de ${esc(pais(m.strArea))}</a>
-        </div>
-        <label class="guardar-foto"><input type="checkbox" id="conFoto"> Guardar también la foto</label>
-        <p class="importar__estado" id="estadoPlato" role="status"></p>
-      </header>
-      <div class="receta__media wrap"><img class="foto receta__foto" src="${esc(m.strMealThumb)}" alt=""></div>
-      <div class="receta__body wrap">
-        <section class="ingredientes">
-          <h2>Ingredientes</h2>
-          <ul>${ingredientesPlato(m).map(x => `<li><label><input type="checkbox"><span>${esc(x)}</span></label></li>`).join('')}</ul>
-        </section>
-        <section class="pasos">
-          <h2>Preparación</h2>
-          <ol>${pasosPlato(m).map(x => `<li>${esc(x)}</li>`).join('')}</ol>
-        </section>
-      </div>
-    </article>`;
-  document.title = `${m.strMeal} | Sartén`;
-
-  // La IA traduce y clasifica; se guarda tal cual y luego se puede editar.
-  document.getElementById('guardarPlato').addEventListener('click', async e => {
-    const estado = document.getElementById('estadoPlato');
-    e.target.disabled = true;
-    estado.className = 'importar__estado';
-    estado.textContent = 'Traduciendo y guardando…';
-    try {
-      const d = await store.importar({ texto: textoPlato(m) });
-      const id = await store.save({
-        titulo: d.titulo, descripcion: d.descripcion ?? '',
-        momento: MOMENTOS.includes(d.momento) ? d.momento : 'comida',
-        tipo: TIPOS.includes(d.tipo) ? d.tipo : 'sana',
-        tiempo_min: d.tiempo_min || null, raciones: d.raciones || null,
-        ingredientes: d.ingredientes ?? [], pasos: d.pasos ?? [],
-        video_url: m.strYoutube || '', autor_video: '',
-        foto_url: document.getElementById('conFoto').checked ? m.strMealThumb : '',
-      });
-      toast('Guardada en tus recetas');
-      location.hash = `#/receta/${id}`;
-    } catch (err) {
-      estado.textContent = err.message;
-      estado.classList.add('importar__estado--error');
-      e.target.disabled = false;
-    }
-  });
-}
-
-/* ---------- cuentas ---------- */
+/* ---------- cuenta ---------- */
 
 function vistaEntrar() {
   $app.innerHTML = `
     <section class="auth wrap">
       <h1>Entra en Sartén.</h1>
-      <p>Tu recetario, tu semana y tu lista de la compra, en una cuenta privada.</p>
+      <p>Tu recetario, tu semana y tu lista de la compra.</p>
       <form id="fEntrar" class="auth__form auth__form--cuenta">
         <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" aria-label="Correo">
-        <input type="password" name="password" required minlength="6" placeholder="Contraseña (mínimo 6 caracteres)" autocomplete="current-password" aria-label="Contraseña">
-        <button class="btn btn--primary" type="submit" value="entrar">Entrar</button>
-        <button class="btn btn--secondary" type="submit" value="crear">Crear cuenta</button>
+        <input type="password" name="password" required placeholder="Contraseña" autocomplete="current-password" aria-label="Contraseña">
+        <button class="btn btn--primary" type="submit">Entrar</button>
       </form>
       <p class="importar__estado" id="estadoEntrar" role="status"></p>
     </section>`;
@@ -872,12 +835,7 @@ function vistaEntrar() {
     const { email, password } = Object.fromEntries(new FormData(e.target));
     est.className = 'importar__estado';
     try {
-      if (e.submitter?.value === 'crear') {
-        const confirmar = await store.crearCuenta(email, password);
-        if (confirmar) est.textContent = 'Te hemos enviado un correo. Abre el enlace para activar la cuenta y luego entra.';
-      } else {
-        await store.entrar(email, password);
-      }
+      await store.entrar(email, password);
     } catch (err) {
       est.textContent = err.message;
       est.classList.add('importar__estado--error');
@@ -890,7 +848,7 @@ function vistaNoEncontrada() {
     <section class="empty wrap">
       <h1>Esta receta no existe.</h1>
       <p>Puede que se haya eliminado.</p>
-      <a class="btn btn--primary" href="#/explorar">Ir a Explorar</a>
+      <a class="btn btn--primary" href="#/explorar">Ver mis recetas</a>
     </section>`;
 }
 
@@ -903,18 +861,18 @@ async function router() {
   document.title = 'Sartén';
   document.querySelectorAll('[data-nav]').forEach(a =>
     a.toggleAttribute('aria-current', a.dataset.nav === (partes[0] === 'editar' ? 'nueva' : partes[0])));
+  pantallaEncendida(false);
 
   try {
-    // Con cuentas (Supabase), todo es privado: sin sesión solo se ve la pantalla de entrar.
-    if (store.modo === 'supabase' && !usuario) return vistaEntrar();
+    // Todo es privado: sin sesión solo se ve la pantalla de entrar.
+    if (!usuario) return vistaEntrar();
     switch (partes[0]) {
       case undefined: await vistaInicio(); break;
       case 'semana': await vistaSemana(q); break;
       case 'lista': await vistaLista(q); break;
       case 'explorar': await vistaExplorar(q); break;
       case 'receta': await vistaReceta(partes[1]); break;
-      case 'nueva': await vistaFormulario(); break;
-      case 'descubrir': await (partes[1] ? vistaPlatoMundo(partes[1]) : vistaDescubrir(q)); break;
+      case 'nueva': await vistaFormulario(null, q); break;
       case 'editar': await vistaFormulario(partes[1]); break;
       case 'entrar': location.hash = '#/'; break;
       default: vistaNoEncontrada();
@@ -927,7 +885,6 @@ async function router() {
 }
 
 function pintarAuth() {
-  if (store.modo !== 'supabase') return;
   $auth.hidden = !usuario;
   $auth.textContent = 'Salir';
   $auth.title = usuario ? `Salir de ${usuario.email}` : '';
@@ -941,7 +898,15 @@ $auth.addEventListener('click', async () => {
 // Instalada como app (pantalla de inicio): barra de pestañas abajo en vez del menú de arriba.
 document.documentElement.classList.toggle('app', matchMedia('(display-mode: standalone)').matches || navigator.standalone === true);
 
-await store.init();
+// Compartido desde otra app (share_target del manifest): ./?url=…&text=… → #/nueva?url=…
+// TikTok manda el enlace dentro de "text"; Instagram, en "url" o en "text" según la versión.
+const compartido = new URLSearchParams(location.search);
+if (compartido.size) {
+  const texto = [compartido.get('title'), compartido.get('text')].filter(Boolean).join('\n');
+  const url = compartido.get('url') || primerEnlace(texto);
+  history.replaceState(null, '', `${location.pathname}#/nueva?${new URLSearchParams(url ? { url } : { texto })}`);
+}
+
 usuario = await store.user();
 store.onAuth(u => {
   const cambio = !!u !== !!usuario;
@@ -950,6 +915,7 @@ store.onAuth(u => {
 });
 pintarAuth();
 window.addEventListener('hashchange', router);
+window.addEventListener('offline', () => toast('Sin conexión: verás lo último que se cargó.'));
 router();
 // Instalable como app y disponible sin conexión (solo en https o localhost).
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(err => console.warn('Sin modo offline:', err));

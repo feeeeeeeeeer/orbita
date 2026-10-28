@@ -96,7 +96,7 @@ function chips(r) {
   return `<span class="chip chip--${r.tipo}">${ETIQUETA_TIPO[r.tipo]}</span>
     <span class="chip">${cap(r.momento)}</span>
     ${r.tiempo_min ? `<span class="chip">${r.tiempo_min} min</span>` : ''}
-    ${r.video_url || r.video_archivo ? `<span class="chip chip--video">Vídeo</span>` : ''}
+    ${videoEmbed(r.video_url) || r.video_archivo ? `<span class="chip chip--video">Vídeo</span>` : ''}
     ${r.probada === false ? `<span class="chip chip--probar">Por probar</span>` : ''}`;
 }
 
@@ -443,7 +443,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       <label class="field"><span>Pasos <small>uno por línea</small></span>
         <textarea name="pasos" rows="8" required>${esc(x.pasos.join('\n'))}</textarea></label>
 
-      <label class="field"><span>Enlace del vídeo <small>opcional</small></span>
+      <label class="field"><span>Enlace original <small>vídeo o web, opcional</small></span>
         <input name="video_url" type="url" value="${esc(x.video_url)}" placeholder="https://…"></label>
       <input name="autor_video" type="hidden" value="${esc(x.autor_video)}">
 
@@ -534,10 +534,19 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
     } catch (err) {
       if (video) store.borrarVideo(video);
       estado.textContent = err.message;
-      estado.classList.add('importar__estado--error');
+      estado.classList.add(err.codigo === 'subir_video' ? 'importar__estado--aviso' : 'importar__estado--error');
+      // El enlace no se puede leer (TikTok, Instagram): se queda puesto y se pide el vídeo.
+      if (err.codigo === 'subir_video') {
+        fi.querySelector('details').open = true;
+        fi.video.focus();
+      }
     } finally {
       btn.disabled = false;
     }
+  });
+  // Elegir el vídeo ya es decir "impórtalo": no hace falta volver a pulsar el botón.
+  document.getElementById('fImportar')?.video.addEventListener('change', e => {
+    if (e.target.files[0]) e.target.form.requestSubmit();
   });
 
   f.addEventListener('submit', async e => {
@@ -572,15 +581,39 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
     }
   });
 
-  // Llega compartido desde otra app (o desde el Atajo de iOS): importa sin más clics.
-  if (!r && (q.get('url') || q.get('texto'))) {
+  // Llega compartido desde otra app (Android, vía sw.js) o desde el Atajo de iOS (?url=…): importa sin más clics.
+  const compartido = q.get('compartido') ? await recogerCompartido() : { url: q.get('url'), texto: q.get('texto') };
+  if (!r && (compartido.url || compartido.texto || compartido.video)) {
     const fi = document.getElementById('fImportar');
-    fi.url.value = q.get('url') ?? '';
-    fi.texto.value = q.get('texto') ?? '';
-    fi.querySelector('details').open = !!q.get('texto');
+    fi.url.value = compartido.url ?? '';
+    fi.texto.value = compartido.texto ?? '';
+    if (compartido.video) {
+      const dt = new DataTransfer();
+      dt.items.add(compartido.video);
+      fi.video.files = dt.files;
+    }
+    fi.querySelector('details').open = !!(compartido.texto || compartido.video);
     history.replaceState(null, '', '#/nueva');
     fi.requestSubmit();
   }
+}
+
+// sw.js deja lo que se comparte con Sartén (enlace, texto y/o el propio vídeo) en la caché.
+// Se recoge una sola vez y se borra.
+async function recogerCompartido() {
+  const datos = await caches.match('compartido/datos');
+  if (!datos) return {};
+  const { title, text, url } = await datos.json();
+  const v = await caches.match('compartido/video');
+  const video = v && new File([await v.blob()], decodeURIComponent(v.headers.get('X-Nombre') || 'video.mp4'), { type: v.headers.get('Content-Type') || 'video/mp4' });
+  for (const k of await caches.keys()) {
+    const c = await caches.open(k);
+    await Promise.all([c.delete('compartido/datos'), c.delete('compartido/video')]);
+  }
+  // TikTok manda el enlace dentro de "text"; Instagram, en "url" o en "text" según la versión.
+  const texto = [title, text].filter(Boolean).join('\n');
+  const enlace = url || primerEnlace(texto);
+  return { url: enlace, texto: enlace ? '' : texto, video };
 }
 
 /* ---------- semana: plan y registro ---------- */
@@ -897,15 +930,6 @@ $auth.addEventListener('click', async () => {
 
 // Instalada como app (pantalla de inicio): barra de pestañas abajo en vez del menú de arriba.
 document.documentElement.classList.toggle('app', matchMedia('(display-mode: standalone)').matches || navigator.standalone === true);
-
-// Compartido desde otra app (share_target del manifest): ./?url=…&text=… → #/nueva?url=…
-// TikTok manda el enlace dentro de "text"; Instagram, en "url" o en "text" según la versión.
-const compartido = new URLSearchParams(location.search);
-if (compartido.size) {
-  const texto = [compartido.get('title'), compartido.get('text')].filter(Boolean).join('\n');
-  const url = compartido.get('url') || primerEnlace(texto);
-  history.replaceState(null, '', `${location.pathname}#/nueva?${new URLSearchParams(url ? { url } : { texto })}`);
-}
 
 usuario = await store.user();
 store.onAuth(u => {

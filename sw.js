@@ -20,8 +20,22 @@ const guardar = (req, r) => {
   return r;
 };
 
+// Compartir con Sartén desde otra app (share_target del manifest, Android): un enlace, un texto o el
+// propio vídeo. Se deja en la caché y la app lo recoge en #/nueva?compartido=1 (ver recogerCompartido).
+async function recibirCompartido(req) {
+  const f = await req.formData();
+  const c = await caches.open(CACHE);
+  await c.put('compartido/datos', new Response(JSON.stringify({ title: f.get('title') ?? '', text: f.get('text') ?? '', url: f.get('url') ?? '' })));
+  const video = f.get('video');
+  if (video instanceof File && video.size) {
+    await c.put('compartido/video', new Response(video, { headers: { 'Content-Type': video.type, 'X-Nombre': encodeURIComponent(video.name) } }));
+  } else await c.delete('compartido/video');
+  return Response.redirect(new URL('./#/nueva?compartido=1', self.registration.scope).href, 303);
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  if (e.request.method === 'POST' && url.pathname.endsWith('/compartir')) return e.respondWith(recibirCompartido(e.request));
   if (e.request.method !== 'GET') return;
   // supabase-js viene del CDN con versión fija: si ya está guardado no cambia, y sin él la app no arranca.
   if (url.hostname === 'cdn.jsdelivr.net') {

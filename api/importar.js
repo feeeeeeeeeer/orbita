@@ -51,6 +51,7 @@ Reglas:
 - etiquetas: de 2 a 4, de una o dos palabras y en minúscula: ingrediente principal (pollo, pasta),
   aparato o técnica (airfryer, horno, sin horno) o tipo de plato (postre, ensalada, táper).
   Si te paso ETIQUETAS QUE YA USO y alguna encaja, escríbela exactamente igual.
+  No repitas el momento del día (desayuno, comida…) ni "sana" o "gocheo": ya se guardan aparte.
 - Si las fuentes no traen ingredientes o pasos, puedes proponer los que se ven claramente
   en la imagen o se deducen del título, pero entonces explica en "nota", en una frase dirigida al
   usuario, qué has supuesto y qué debe revisar. Si todo venía en las fuentes, "nota" va vacía.
@@ -64,35 +65,49 @@ export default async function handler(req, res) {
   }
   if (!(await autorizado(req))) return res.status(401).json({ error: 'Esta cuenta no puede importar recetas.' });
 
+  try {
+    const datos = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
+    res.status(200).json(await importarReceta(datos, { apikey: process.env.SUPABASE_ANON_KEY, Authorization: req.headers.authorization }));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, codigo: err.codigo });
+    console.error(err);
+    res.status(502).json({ error: mensajeError(err) });
+  }
+}
+
+export const mensajeError = err => err.publico ?? `No se ha podido importar. Detalle: ${err.message.slice(0, 300)}`;
+// Respuesta esperada que no es un fallo (enlace inválido, no es una receta…): lleva su código HTTP.
+const rechazo = (status, message, codigo) => Object.assign(new Error(message), { status, codigo });
+
+// Núcleo de la importación, compartido con el Atajo de iPhone (api/atajo.js). auth son las cabeceras
+// con las que se lee el vídeo del bucket: la sesión del usuario o, desde el atajo, la clave de servicio.
+export async function importarReceta({ url = '', texto = '', video = '', etiquetas = [] }, auth) {
+  if (url && !/^https?:\/\//i.test(url)) throw rechazo(400, 'El enlace no es válido.');
+  // Ruta dentro del bucket: <id del usuario>/<uuid>.<ext>. Supabase comprueba que la carpeta sea suya.
+  if (video && !/^[\w-]+\/[\w-]+\.\w+$/.test(video)) throw rechazo(400, 'El vídeo no es válido.');
+  if (!url && !texto && !video) throw rechazo(400, 'Pega un enlace, sube un vídeo o escribe el texto de la receta.');
+
+  const fuenteUrl = url ? await canonica(url) : '';
+  const meta = fuenteUrl ? await metadatos(fuenteUrl) : {};
+  const imagen = meta.imagen ? await aDataURL(meta.imagen) : null;
+
+  // Sin nada que leer: el navegador abre el selector de vídeo y el enlace se queda para guardarlo.
+  if (!meta.texto && !meta.receta && !meta.youtube && !texto && !video) {
+    const red = /tiktok\.com/.test(fuenteUrl) ? 'TikTok' : /instagram\.com/.test(fuenteUrl) ? 'Instagram' : '';
+    throw rechazo(422, red
+      ? `${red} no deja leer la receta desde fuera. Guarda el vídeo en el móvil (Compartir → Guardar vídeo, o grábalo con la grabación de pantalla) y elígelo aquí abajo: el enlace se queda guardado con la receta.`
+      : 'No he podido leer ese enlace. Sube el vídeo o pega el texto de la receta aquí abajo.', 'subir_video');
+  }
+
   let archivo = null;
   try {
-    const { url = '', texto = '', video = '', etiquetas = [] } = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
-    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'El enlace no es válido.' });
-    // Ruta dentro del bucket: <id del usuario>/<uuid>.<ext>. Supabase comprueba que la carpeta sea suya.
-    if (video && !/^[\w-]+\/[\w-]+\.\w+$/.test(video)) return res.status(400).json({ error: 'El vídeo no es válido.' });
-    if (!url && !texto && !video) return res.status(400).json({ error: 'Pega un enlace, sube un vídeo o escribe el texto de la receta.' });
-
-    const fuenteUrl = url ? await resolverCorto(url) : '';
-    const meta = fuenteUrl ? await metadatos(fuenteUrl) : {};
-    const imagen = meta.imagen ? await aDataURL(meta.imagen) : null;
-
-    if (!meta.texto && !meta.receta && !meta.youtube && !texto && !video) {
-      return res.status(422).json({
-        error: 'No he podido leer ese enlace (Instagram suele bloquearlo). Sube el vídeo o pega el texto de la receta.',
-      });
-    }
-
-    if (video) archivo = await subirAGemini(...(await descargarVideo(video, req.headers.authorization)));
+    if (video) archivo = await subirAGemini(...(await descargarVideo(video, auth)));
     const usadas = [etiquetas].flat().filter(e => typeof e === 'string').slice(0, 200);
     const receta = await gemini({ meta, texto: texto.slice(0, 8000), imagen, video: archivo, etiquetas: usadas });
-    if (!receta.es_receta) return res.status(422).json({ error: receta.nota || 'Eso no parece una receta.' });
-
+    if (!receta.es_receta) throw rechazo(422, receta.nota || 'Eso no parece una receta.');
     // El texto original se guarda con la receta: si el vídeo desaparece, queda la fuente.
     const fuente_texto = [meta.texto, texto].filter(Boolean).join('\n\n').slice(0, 20000);
-    res.status(200).json({ ...receta, video_url: fuenteUrl, autor_video: meta.autor ?? '', fuente_texto, imagen });
-  } catch (err) {
-    console.error(err);
-    res.status(502).json({ error: err.publico ?? `No se ha podido importar. Detalle: ${err.message.slice(0, 300)}` });
+    return { ...receta, video_url: fuenteUrl, autor_video: meta.autor ?? '', fuente_texto, imagen };
   } finally {
     // Gemini lo borraría a las 48 h; mejor no dejarlo allí.
     if (archivo) await fetch(`${GEMINI}/v1beta/${archivo.name}`, { method: 'DELETE', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY } }).catch(() => {});
@@ -113,9 +128,7 @@ async function autorizado(req) {
 
 // Descarga el vídeo del bucket privado con la sesión del usuario (si no es suyo, Supabase dice 400/404).
 async function descargarVideo(ruta, auth) {
-  const r = await fetch(`${process.env.SUPABASE_URL}/storage/v1/object/authenticated/videos/${ruta}`, {
-    headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: auth },
-  });
+  const r = await fetch(`${process.env.SUPABASE_URL}/storage/v1/object/authenticated/videos/${ruta}`, { headers: auth });
   if (!r.ok) throw Object.assign(new Error(`Storage ${r.status}`), { publico: 'No se ha podido leer el vídeo subido. Prueba a subirlo otra vez.' });
   return [Buffer.from(await r.arrayBuffer()), r.headers.get('content-type')?.split(';')[0] || 'video/mp4'];
 }
@@ -145,13 +158,14 @@ async function subirAGemini(buf, mime) {
   return file;
 }
 
-// vm.tiktok.com/xxx, tiktok.com/t/xxx → URL completa
-async function resolverCorto(url) {
-  const u = new URL(url);
-  if (!/^(vm|vt)\.tiktok\.com$/.test(u.hostname) && !(u.hostname.endsWith('tiktok.com') && u.pathname.startsWith('/t/'))) return url;
-  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': UA } });
-  const final = new URL(r.url);
-  return final.origin + final.pathname;
+// vm.tiktok.com/xxx, tiktok.com/t/xxx → URL completa. A TikTok e Instagram se les quita además
+// el ?_r=1&_t=…/?igsh=… de seguimiento que añaden al compartir.
+export async function canonica(url) {
+  let u = new URL(url);
+  if (/^(vm|vt)\.tiktok\.com$/.test(u.hostname) || (u.hostname.endsWith('tiktok.com') && u.pathname.startsWith('/t/'))) {
+    u = new URL((await fetch(url, { redirect: 'follow', headers: { 'User-Agent': UA } })).url);
+  }
+  return /(^|\.)(tiktok|instagram)\.com$/.test(u.hostname) ? u.origin + u.pathname : url;
 }
 
 // Reúne todo lo que se puede saber del enlace: texto, autor, imagen y receta estructurada.
@@ -172,8 +186,11 @@ export async function metadatos(url) {
       meta.imagen = j.thumbnail_url ?? '';
     }
   }
-  // TikTok ya trae la descripción completa en oEmbed. Al resto le leemos la página.
-  if (!esTikTok) {
+  // TikTok: desde 2026 su oEmbed solo devuelve el reproductor (sin descripción ni autor) y a menudo
+  // contesta 429, y su página no se deja leer. Del enlace solo sale el autor; la receta, del vídeo
+  // subido o del texto pegado. Al resto le leemos la página.
+  if (esTikTok) meta.autor ||= url.match(/tiktok\.com\/(@[\w.-]+)/)?.[1] ?? '';
+  else {
     const p = await leerPagina(url, host.endsWith('instagram.com') ? UA_PREVIEW : UA);
     meta.texto = [meta.texto, p.title, p.description, p.texto].filter(Boolean).join('\n\n').slice(0, 15000);
     meta.imagen ||= p.image ?? '';
@@ -272,6 +289,7 @@ async function gemini({ meta, texto, imagen, video, etiquetas }) {
 
   // 503 = modelo saturado: reintenta una vez y, si sigue, cambia de modelo.
   // 429 = cuota gastada en ese modelo: pasa directamente al siguiente.
+  // 504 = no contesta a tiempo (a veces se queda colgado sin dar error): también pasa al siguiente.
   let r;
   for (const modelo of MODELOS) {
     for (let intento = 0; intento < 2; intento++) {
@@ -279,14 +297,16 @@ async function gemini({ meta, texto, imagen, video, etiquetas }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
         body,
-      });
+        signal: AbortSignal.timeout(50_000),
+      }).catch(err => { if (err.name === 'TimeoutError') return { status: 504 }; throw err; });
       if (r.status !== 503) break;
       await new Promise(ok => setTimeout(ok, 2000));
     }
-    if (r.status !== 503 && r.status !== 429) break;
+    if (![503, 429, 504].includes(r.status)) break;
   }
   if (r.status === 503) throw Object.assign(new Error('503'), { publico: 'La IA de Google está saturada ahora mismo. Prueba en unos minutos.' });
   if (r.status === 429) throw Object.assign(new Error('429'), { publico: 'Has llegado al límite gratuito de la IA por ahora. Prueba en unos minutos.' });
+  if (r.status === 504) throw Object.assign(new Error('504'), { publico: 'La IA de Google no responde ahora mismo. Prueba en unos minutos.' });
   if (!r.ok) throw new Error(`Gemini ${r.status}: ${await r.text()}`);
 
   const j = await r.json();

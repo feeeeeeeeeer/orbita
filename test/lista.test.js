@@ -58,6 +58,15 @@ test('escala una receta por raciones con redondeos de cocina', () => {
   assert.equal(escalar('2 huevos', 1), '2 huevos', 'con factor 1 no toca el texto');
 });
 
+test('los adjetivos concuerdan y las pizcas no se escalan', () => {
+  assert.equal(escalar('2 huevos grandes', 0.5), '1 huevo grande');
+  assert.equal(escalar('1 cebolla morada', 2), '2 cebollas moradas');
+  assert.equal(escalar('2 dientes de ajo', 0.5), '1 diente de ajo');
+  assert.equal(escalar('Una pizca de sal', 1 / 6), 'Una pizca de sal');
+  const lista = juntarIngredientes([{ texto: 'Una pizca de sal', receta: 'A', factor: 0.2 }, { texto: '1 pizca de sal', receta: 'B' }]);
+  assert.deepEqual(lista.map(x => x.texto), ['2 pizcas de sal']);
+});
+
 test('la lista escala y redondea hacia arriba lo que se compra por unidades', () => {
   const lista = juntarIngredientes([
     { texto: '3 huevos', receta: 'Tortilla', factor: 0.5 },

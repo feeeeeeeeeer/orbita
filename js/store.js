@@ -18,7 +18,9 @@ function guardarCopia(k, v) {
 const sinRed = err => !navigator.onLine || /fetch|network|load failed/i.test(err?.message ?? '');
 
 // Lanza la consulta y guarda copia (si hay clave). Si falla por falta de red, usa desdeCopia().
+// Si el móvil ya sabe que no hay red (modo avión), ni lo intenta: supabase-js tarda segundos en rendirse.
 async function leer(consulta, clave, desdeCopia) {
+  if (!navigator.onLine && desdeCopia() != null) return desdeCopia();
   try {
     const { data, error } = await consulta;
     if (error) throw error;
@@ -154,7 +156,9 @@ export async function importar(datos) {
     body: JSON.stringify(datos),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || 'La importación no está disponible. Arranca el proyecto con "npm run dev".');
+  if (!res.ok) {
+    throw Object.assign(new Error(body.error || 'La importación no está disponible. Arranca el proyecto con "npm run dev".'), { codigo: body.codigo });
+  }
   return body;
 }
 

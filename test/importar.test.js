@@ -1,7 +1,14 @@
 // Pruebas del lector de páginas web: node --test (o npm test)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analizarHtml } from '../api/importar.js';
+import { analizarHtml, canonica } from '../api/importar.js';
+
+test('quita el seguimiento de los enlaces de TikTok e Instagram y deja el resto', async () => {
+  assert.equal(await canonica('https://www.tiktok.com/@ana/video/7696934623372168468?_r=1&_t=ZG-9AszBkUgIS0'),
+    'https://www.tiktok.com/@ana/video/7696934623372168468');
+  assert.equal(await canonica('https://www.instagram.com/reel/C1aBcD/?igsh=abc'), 'https://www.instagram.com/reel/C1aBcD/');
+  assert.equal(await canonica('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+});
 
 test('lee la receta schema.org aunque venga dentro de @graph', () => {
   const html = `<html><head>

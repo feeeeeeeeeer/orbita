@@ -58,17 +58,27 @@ function formato({ cantidad, unidad, nombre }, compra = false) {
   if (unidad === 'ml' && cantidad >= 1000) [cantidad, unidad] = [cantidad / 1000, 'l'];
   const plural = cantidad !== 1 && /^(cucharada|cucharadita|taza|vaso|diente|lata|sobre|loncha|rebanada|pizca)$/.test(unidad) ? 's' : '';
   if (unidad) return `${formatoNumero(cantidad)} ${unidad}${plural} de ${nombre}`;
-  // "2 cebolla" → "2 cebollas" (solo palabras acabadas en vocal; el resto se deja como está)
-  if (cantidad > 1) nombre = nombre.replace(/^(\p{L}*[aeiouáéó])(?=\s|$)/iu, '$1s');
-  // y al revés al bajar de 1: "1 huevos" → "1 huevo" (shortcut: solo palabras en vocal + s; "panes" se queda igual)
-  else nombre = nombre.replace(/^(\p{L}*[aeiouáéó])s(?=\s|$)/iu, '$1');
-  return `${formatoNumero(cantidad)} ${nombre}`;
+  return `${formatoNumero(cantidad)} ${concordar(nombre, cantidad > 1)}`;
 }
+
+// "2 cebolla morada" → "2 cebollas moradas" y "1 huevos grandes" → "1 huevo grande": cambia el número
+// del nombre y sus adjetivos, hasta la primera palabra como "de" o "con" ("1 diente de ajos" no se toca).
+// ponytail: solo palabras acabadas en vocal (+ s); "1 nueces" → "1 nuece". Diccionario si molesta.
+function concordar(nombre, plural) {
+  const palabras = nombre.split(' ');
+  for (let i = 0; i < palabras.length && !/^(de|del|con|para|sin|o|y|a|al|en|\()/i.test(palabras[i]); i++) {
+    palabras[i] = plural ? palabras[i].replace(/^(\p{L}*[aeiouáéó])$/iu, '$1s') : palabras[i].replace(/^(\p{L}*[aeiouáéó])s$/iu, '$1');
+  }
+  return palabras.join(' ');
+}
+
+// Una pizca es una pizca: no se escala ni con las raciones ni con las personas.
+const factorDe = (p, factor) => (p?.unidad === 'pizca' ? 1 : factor);
 
 // "400 g de carne" × 0,5 → "200 g de carne". Si no entiende la cantidad, lo deja igual.
 export function escalar(texto, factor) {
   const p = factor !== 1 && leerIngrediente(texto);
-  return p ? formato({ ...p, cantidad: p.cantidad * factor }) : texto;
+  return p && factorDe(p, factor) !== 1 ? formato({ ...p, cantidad: p.cantidad * factor }) : texto;
 }
 
 // ingredientes: [{ texto, receta, factor? }] → [{ clave, texto, recetas: [títulos] }] ordenado por nombre.
@@ -77,7 +87,7 @@ export function juntarIngredientes(ingredientes) {
   const grupos = new Map();
   for (const { texto, receta, factor = 1 } of ingredientes) {
     const p = leerIngrediente(texto);
-    if (p) p.cantidad *= factor;
+    if (p) p.cantidad *= factorDe(p, factor);
     const clave = p ? `${normalizar(p.nombre)}|${p.unidad}` : normalizar(texto);
     const g = grupos.get(clave);
     if (!g) grupos.set(clave, { clave, p, texto: texto.trim(), recetas: [receta] });

@@ -6,9 +6,9 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 
 ## Qué hace
 
-- **Compartir desde TikTok o Instagram** (instalada en Android) o con un Atajo (iPhone): se abre Sartén y empieza a importar solo.
+- **Compartir con Sartén**: en Android, instalada, un enlace o el propio vídeo desde la galería (se abre Sartén e importa solo); en iPhone, con el Atajo «Sartén», que coge el vídeo que acabas de guardar de TikTok y guarda la receta sin abrir nada.
 - **Importar con IA** desde:
-  - **TikTok**: lee la descripción del vídeo.
+  - **TikTok**: desde 2026 TikTok no deja leer la descripción desde fuera, así que se importa **del vídeo**: en TikTok, *Compartir → Guardar vídeo* y elígelo en Sartén (o compártelo desde la galería en Android). Si pegas solo el enlace, Sartén te lo pide y lo guarda junto a la receta.
   - **YouTube**: Gemini ve el vídeo entero desde el enlace.
   - **Webs de recetas**: lee la receta estructurada (schema.org) que llevan casi todas.
   - **Instagram**: lee la descripción del post cuando Instagram lo deja.
@@ -38,13 +38,13 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 1. Comparto el vídeo con Sartén, o pego un enlace, subo un vídeo o pego un texto (o varias cosas a la vez).
 2. Si hay vídeo, el navegador lo sube a Supabase Storage (bucket privado `videos`). Vercel no acepta peticiones de más de 4,5 MB, así que a la función solo le llega la ruta.
 3. `api/importar.js` reúne todo lo que puede del enlace:
-   - TikTok y YouTube: endpoint oficial **oEmbed** (descripción, autor, miniatura).
+   - YouTube: endpoint oficial **oEmbed** (título, autor, miniatura). TikTok: también se consulta, pero hoy solo devuelve el reproductor; el autor sale del propio enlace.
    - Webs e Instagram: etiquetas **Open Graph** y la receta **schema.org (JSON-LD)**. Si la web no la tiene, coge el texto visible de la página.
    - Vídeo subido: lo descarga del bucket con mi sesión y lo pasa a la **API de archivos de Gemini**. Al terminar lo borra de Gemini.
 4. Se lo envía todo a Gemini con un esquema JSON fijo (título, momento, sana/gocheo, etiquetas, ingredientes, pasos…). Si Gemini está saturado, reintenta y cambia a un modelo más ligero.
 5. El formulario se rellena solo, reviso y guardo. Con la receta se guardan también el texto original y el vídeo subido.
 
-**Limitaciones:** no descargo vídeos de TikTok ni de Instagram: va contra sus condiciones y es frágil. Por eso existe la opción de subir el vídeo. Instagram bloquea a menudo la lectura de posts desde fuera.
+**Limitaciones:** no descargo vídeos de TikTok ni de Instagram ni leo sus páginas saltándome sus bloqueos: va contra sus condiciones y es frágil. Por eso el camino para ellos es subir el vídeo guardado en el móvil. A los enlaces de TikTok e Instagram se les quitan los parámetros de seguimiento (`?_r=…`, `?igsh=…`).
 
 ## Estructura
 
@@ -59,8 +59,9 @@ js/config.js          URL y clave pública de Supabase
 manifest.webmanifest  Nombre, iconos, accesos directos y "compartir con Sartén"
 sw.js                 Service worker: guarda la app para abrirla sin conexión
 api/importar.js       Función serverless: enlace / vídeo / texto → receta con IA
+api/atajo.js          Atajo de iPhone: sube el vídeo a Supabase e importa y guarda la receta sin abrir la web
 api/ping.js           Lo llama un cron cada día para que Supabase no pause el proyecto
-vercel.json           Tiempo máximo de la importación (120 s) y el cron
+vercel.json           Tiempo máximo de la importación (300 s) y el cron
 supabase/schema.sql   Tablas, políticas de seguridad y buckets de fotos y vídeos
 test/                 Pruebas (npm test)
 dev.js                Servidor local sin dependencias (npm run dev)
@@ -92,20 +93,36 @@ npm test        # pruebas del lector de webs, los enlaces y la lista de la compr
 
 ### 3. Vercel
 
-En **Project Settings → Environment Variables** pon las mismas variables del `.env`. `vercel.json` ya configura el cron diario de `/api/ping` y los 120 s de la importación de vídeos.
+En **Project Settings → Environment Variables** pon las mismas variables del `.env` (también las tres del atajo si lo usas). `vercel.json` ya configura el cron diario de `/api/ping` y los 300 s de la importación de vídeos.
 
 ## Instalarla en el móvil y compartir recetas
 
 El navegador solo deja instalar webs servidas por **https**, así que en el móvil se instala desde la versión publicada en Vercel:
 
-- **Android (Chrome)**: menú ⋮ → *Instalar aplicación*. Después, en TikTok o Instagram: *Compartir → Sartén*.
-- **iPhone (Safari)**: botón Compartir → *Añadir a pantalla de inicio*. Safari no deja que una web aparezca en el menú Compartir, así que se usa un Atajo:
-  1. App **Atajos** → nuevo atajo → en sus ajustes activa *Mostrar en hoja de compartir* y acepta *URL* y *Texto*.
-  2. Acción **Codificar URL** con la *Entrada del atajo*.
-  3. Acción **Abrir URL**: `https://TU-WEB.vercel.app/#/nueva?url=` seguido del resultado del paso anterior.
-  4. Ponle de nombre «Sartén». Ya aparece en *Compartir* de TikTok e Instagram.
+- **Android (Chrome)**: menú ⋮ → *Instalar aplicación*. Después: en TikTok, *Compartir → Guardar vídeo* y, desde la galería, *Compartir → Sartén*: importa el vídeo y la receta sola. También puedes compartir enlaces de YouTube o de webs directamente.
+- **iPhone (Safari)**: botón Compartir → *Añadir a pantalla de inicio*. Safari no deja que una web aparezca en el menú Compartir, así que se usa el **Atajo «Sartén»** (abajo).
 
-  El atajo abre Sartén en Safari, no en la app instalada (iOS no lo permite), y Safari guarda la sesión aparte: entra una vez en Safari y ya se queda.
+### Atajo «Sartén» para iPhone
+
+Uso: en TikTok, *Guardar vídeo* y después *Compartir → Sartén*. El atajo coge el vídeo que acabas de guardar, lo sube a tu Supabase, la IA saca la receta y **se guarda sola**; te llega una notificación con el título. Si el enlace ya lo tenías, te avisa y no gasta IA. También sirve con enlaces de YouTube o de webs (sin guardar nada).
+
+Necesita en Vercel (y en `.env` para probar en local) `SUPABASE_SERVICE_ROLE_KEY`, `ATAJO_USER_ID` y `ATAJO_TOKEN` (ver `.env.example`). Cómo funciona por dentro: `api/atajo.js`.
+
+Móntalo en la app **Atajos** → **+** (cambia `TU-WEB` por tu dominio de Vercel y `TU_TOKEN` por el de `ATAJO_TOKEN`):
+
+1. Toca el icono **ⓘ** (ajustes del atajo) → activa **Mostrar en hoja de compartir** y en *Tipos* deja solo **URL** y **Texto**. Ponle de nombre **Sartén**.
+2. **Buscar fotos**: añade los filtros *Tipo de contenido multimedia* **es Vídeo** y *Fecha de creación* **está en los últimos 10 minutos**; *Ordenar por* **Fecha de creación**, **Más reciente primero**, *Limitar* **1**.
+3. **Si** *Fotos* **tiene algún valor**:
+   1. **Obtener contenido de URL** `https://TU-WEB.vercel.app/api/atajo` → *Mostrar más*: Método **GET**, *Encabezados* `Authorization` = `Bearer TU_TOKEN`.
+   2. **Obtener valor del diccionario** para la clave `ruta` en *Contenido de la URL* → **Establecer variable** `Ruta`.
+   3. **Obtener valor del diccionario** para la clave `subida` en *Contenido de la URL* (el del paso 3.1).
+   4. **Obtener contenido de URL** *Valor del diccionario* → Método **PUT**, *Encabezados* `Content-Type` = `video/mp4`, *Cuerpo de la solicitud* **Archivo** = *Fotos*.
+4. **Fin de Si**.
+5. **Obtener contenido de URL** `https://TU-WEB.vercel.app/api/atajo` → Método **POST**, *Encabezados* `Authorization` = `Bearer TU_TOKEN`, *Cuerpo de la solicitud* **JSON** con `url` = *Entrada del atajo* y `ruta` = variable *Ruta*.
+6. **Obtener valor del diccionario** para la clave `mensaje` → **Mostrar notificación** con *Valor del diccionario*.
+7. (Opcional) **Obtener valor del diccionario** para `enlace` del paso 5 → **Abrir URL**, para ver la receta al momento.
+
+La primera vez iOS te pedirá permiso para leer Fotos y para conectarse a tu web: acepta «Permitir siempre». La importación tarda entre 20 s y 1 min; puedes seguir usando el móvil, el atajo avisa al terminar.
 
 El service worker pide siempre la versión nueva a la red y solo usa lo guardado si no hay conexión. Así cada despliegue se ve al momento, sin tener que tocar ninguna versión de caché.
 

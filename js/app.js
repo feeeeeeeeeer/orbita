@@ -2,6 +2,9 @@ import * as store from './store.js';
 import { MOMENTOS, TIPOS } from './store.js';
 import { juntarIngredientes, escalar } from './lista.js';
 import { videoEmbed, claveEnlace, primerEnlace } from './enlaces.js';
+import { esc, cap, normalizarTexto, toast, momentoAhora, aFecha, hoy, sumarDias, lunesDe, fechaCorta, diaSemana } from './util.js';
+import * as vida from './vida.js';
+import * as jarvis from './jarvis.js';
 
 const $app = document.getElementById('app');
 const $auth = document.getElementById('authBtn');
@@ -9,36 +12,9 @@ let usuario = null;
 
 /* ---------- utilidades ---------- */
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-const normalizarTexto = s => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 const ETIQUETA_TIPO = { sana: 'Sana', gocheo: 'Gocheo' };
 const PLURAL = { desayuno: 'Desayunos', comida: 'Comidas', merienda: 'Meriendas', cena: 'Cenas' };
 
-function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.classList.add('toast--on');
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('toast--on'), 3200);
-}
-
-function momentoAhora(h = new Date().getHours()) {
-  if (h >= 5 && h < 12) return 'desayuno';
-  if (h >= 12 && h < 17) return 'comida';
-  if (h >= 17 && h < 20) return 'merienda';
-  return 'cena';
-}
-
-/* ---------- fechas (siempre 'AAAA-MM-DD' en hora local) ---------- */
-
-const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const aFecha = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
-const hoy = () => iso(new Date());
-const sumarDias = (s, n) => { const d = aFecha(s); d.setDate(d.getDate() + n); return iso(d); };
-const lunesDe = s => sumarDias(s, -((aFecha(s).getDay() + 6) % 7));
-const fechaCorta = s => aFecha(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
-const diaSemana = s => aFecha(s).toLocaleDateString('es-ES', { weekday: 'long' });
 const semanaValida = d => /^\d{4}-\d{2}-\d{2}$/.test(d ?? '') ? lunesDe(d) : lunesDe(hoy());
 
 const FRASE_AHORA = {
@@ -368,7 +344,7 @@ async function vistaReceta(id) {
     if (!confirm(`¿Eliminar «${r.titulo}»? No se puede deshacer.`)) return;
     await store.remove(r.id);
     toast('Receta eliminada');
-    location.hash = '#/';
+    location.hash = '#/cocina';
   });
 }
 
@@ -449,7 +425,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
 
       <p class="form__error" id="formError" role="alert"></p>
       <div class="form__acciones">
-        <a class="btn btn--secondary" href="${r ? `#/receta/${esc(r.id)}` : '#/'}">Cancelar</a>
+        <a class="btn btn--secondary" href="${r ? `#/receta/${esc(r.id)}` : '#/cocina'}">Cancelar</a>
         <button class="btn btn--primary" type="submit">Guardar receta</button>
       </div>
     </form>`;
@@ -854,7 +830,7 @@ function vistaEntrar() {
   $app.innerHTML = `
     <section class="auth wrap">
       <h1>Entra en Sartén.</h1>
-      <p>Tu recetario, tu semana y tu lista de la compra.</p>
+      <p>Tu día, tu dinero, tu salud y tu recetario. Y Jarvis.</p>
       <form id="fEntrar" class="auth__form auth__form--cuenta">
         <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" aria-label="Correo">
         <input type="password" name="password" required placeholder="Contraseña" autocomplete="current-password" aria-label="Contraseña">
@@ -891,16 +867,26 @@ async function router() {
   const [path, qs] = location.hash.slice(1).split('?');
   const partes = (path || '/').split('/').filter(Boolean);
   const q = new URLSearchParams(qs);
+  const seccion = partes[0] === 'editar' ? 'nueva' : partes[0] === 'receta' ? 'explorar' : partes[0] ?? 'hoy';
+  const cocina = ['cocina', 'explorar', 'semana', 'lista', 'nueva'].includes(seccion);
   document.title = 'Sartén';
-  document.querySelectorAll('[data-nav]').forEach(a =>
-    a.toggleAttribute('aria-current', a.dataset.nav === (partes[0] === 'editar' ? 'nueva' : partes[0])));
+  // Menú principal y pestañas: la sección; submenú de cocina: la página dentro de cocina.
+  document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', a.dataset.nav === (cocina ? 'cocina' : seccion)));
+  document.querySelectorAll('[data-sub]').forEach(a => a.toggleAttribute('aria-current', a.dataset.sub === seccion));
+  document.getElementById('subnav').hidden = !usuario || !cocina;
+  jarvis.mostrarOrbe(!!usuario && seccion !== 'jarvis');
   pantallaEncendida(false);
 
   try {
     // Todo es privado: sin sesión solo se ve la pantalla de entrar.
     if (!usuario) return vistaEntrar();
     switch (partes[0]) {
-      case undefined: await vistaInicio(); break;
+      case undefined: await vida.vistaHoy(q); break;
+      case 'dinero': await vida.vistaDinero(q); break;
+      case 'dia': await vida.vistaDia(q); break;
+      case 'salud': await vida.vistaSalud(q); break;
+      case 'jarvis': await jarvis.vistaJarvis(q); break;
+      case 'cocina': await vistaInicio(); break;
       case 'semana': await vistaSemana(q); break;
       case 'lista': await vistaLista(q); break;
       case 'explorar': await vistaExplorar(q); break;
@@ -912,7 +898,10 @@ async function router() {
     }
   } catch (err) {
     console.error(err);
-    $app.innerHTML = `<section class="empty wrap"><h1>No se han podido cargar las recetas.</h1><p>${esc(err.message)}</p></section>`;
+    // Lo más probable con el panel de vida recién instalado: falta ejecutar supabase/schema.sql.
+    const sinTabla = /relation|does not exist|schema cache/i.test(err.message);
+    $app.innerHTML = `<section class="empty wrap"><h1>No se ha podido cargar.</h1><p>${esc(err.message)}</p>
+      ${sinTabla ? '<p>Ejecuta de nuevo <code>supabase/schema.sql</code> en Supabase (SQL Editor) para crear las tablas nuevas.</p>' : ''}</section>`;
   }
   window.scrollTo(0, 0);
 }

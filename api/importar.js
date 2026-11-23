@@ -115,7 +115,7 @@ export async function importarReceta({ url = '', texto = '', video = '', etiquet
 }
 
 // Solo un usuario con sesión puede gastar cuota de la IA y, si está ALLOWED_EMAILS, solo esos correos.
-async function autorizado(req) {
+export async function autorizado(req) {
   const { SUPABASE_URL, SUPABASE_ANON_KEY, ALLOWED_EMAILS = '' } = process.env;
   const auth = req.headers.authorization;
   if (!auth) return false;
@@ -281,10 +281,14 @@ async function gemini({ meta, texto, imagen, video, etiquetas }) {
   if (video) parts.push({ file_data: { mime_type: video.mimeType, file_uri: video.uri } });
   // Gemini puede ver vídeos públicos de YouTube directamente desde el enlace.
   if (meta.youtube && !video) parts.push({ file_data: { file_uri: meta.youtube } });
+  return pedirGemini(parts, SCHEMA);
+}
 
+// Llamada a Gemini con respuesta JSON según `schema`. La usa también api/ia.js.
+export async function pedirGemini(parts, schema, temperature = 0.2) {
   const body = JSON.stringify({
     contents: [{ role: 'user', parts }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2 },
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature },
   });
 
   // 503 = modelo saturado: reintenta una vez y, si sigue, cambia de modelo.

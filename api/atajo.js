@@ -3,6 +3,7 @@
 //   GET  /api/atajo                          → { ruta, subida }  subida: URL firmada para hacer PUT del vídeo
 //                                               directamente a Supabase (Vercel no acepta más de 4,5 MB).
 //   POST /api/atajo { url?, texto?, ruta? }  → { mensaje, enlace }  importa con la IA y guarda la receta.
+//   POST /api/atajo { pasos, fecha? }        → { mensaje }  guarda los pasos del día (atajo «Pasos a Sartén»).
 // Escribe con la clave de servicio de Supabase, siempre en la carpeta y las filas de ATAJO_USER_ID.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { importarReceta, mensajeError, canonica } from './importar.js';
@@ -19,6 +20,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') return res.status(200).json(await prepararSubida());
     if (req.method !== 'POST') return res.status(405).json({ mensaje: 'Usa GET o POST.' });
     const datos = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
+    if (datos.pasos != null) return res.status(200).json(await guardarPasos(datos));
     const origen = `${req.headers['x-forwarded-proto'] ?? 'http'}://${req.headers.host}`;
     const { status, ...cuerpo } = await guardarDesdeAtajo(datos, origen);
     res.status(status).json(cuerpo);
@@ -89,6 +91,21 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
   if (!r.ok) throw new Error(`Supabase no guarda la receta (${r.status}): ${await r.text()}`);
   const [nueva] = await r.json();
   return { status: 201, mensaje: [`Guardada: ${nueva.titulo}.`, d.nota].filter(Boolean).join(' '), enlace: enRecetario(nueva.id) };
+}
+
+// POST { pasos, fecha? }: el atajo «Pasos a Sartén» manda los pasos del día que lee de la app Salud.
+// Si ya había fila de ese día, solo cambia los pasos (merge-duplicates conserva el resto).
+async function guardarPasos({ pasos, fecha }) {
+  const n = Math.round(Number(String(pasos).replace(/[.\s]/g, '').replace(',', '.')));
+  if (!Number.isFinite(n) || n < 0 || n > 200000) return { mensaje: 'Los pasos no son un número válido.' };
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(fecha ?? '') ? fecha
+    : new Date().toLocaleDateString('sv-SE', { timeZone: process.env.TZ_ATAJO || 'Europe/Madrid' });
+  const r = await sb('/rest/v1/dias?on_conflict=user_id,fecha', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+    body: JSON.stringify({ user_id: process.env.ATAJO_USER_ID, fecha: dia, pasos: n }),
+  });
+  if (!r.ok) throw new Error(`Supabase no guarda los pasos (${r.status}): ${await r.text()}`);
+  return { mensaje: `${n.toLocaleString('es-ES')} pasos guardados.` };
 }
 
 // La imagen que trae la fuente (miniatura de YouTube, foto de la web) se guarda como foto propia.

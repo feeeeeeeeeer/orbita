@@ -1,10 +1,22 @@
 # Sartén 🍳
 
-Mi recetario personal. Guardo las recetas que veo en **TikTok, Instagram, YouTube o cualquier web**: las comparto con Sartén desde la propia app, la IA saca los ingredientes y los pasos, y quedan clasificadas por **desayuno, comida, merienda y cena**, por **sana o gocheo** y con etiquetas. Desde ahí planifico la semana y saco la lista de la compra.
+Mi página de vida: **dinero, día (tareas, hábitos y rutinas), salud (pasos, comidas y entreno), recetario** y **Jarvis**, un asistente con voz que lo conoce todo y actúa por mí. Empezó siendo mi recetario personal. Guardo las recetas que veo en **TikTok, Instagram, YouTube o cualquier web**: las comparto con Sartén desde la propia app, la IA saca los ingredientes y los pasos, y quedan clasificadas por **desayuno, comida, merienda y cena**, por **sana o gocheo** y con etiquetas. Desde ahí planifico la semana y saco la lista de la compra.
 
 El diseño está inspirado en las páginas de producto de Apple: tipografía grande, mucho espacio, barra de navegación translúcida y estanterías con scroll horizontal. Funciona en móvil, tablet y ordenador, y tiene modo oscuro.
 
-## Qué hace
+## Panel de vida
+
+- **Hoy** (`#/`): saludo, «las 3 de hoy» (tareas marcadas con ★), agenda, hábitos del día, dinero del mes con presupuesto, pasos y calorías, lo que hay en la mesa según la semana de cocina, ánimo, sueño, peso y un diario.
+- **Dinero** (`#/dinero`): apuntas ingresos y gastos con categoría; ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
+- **Día** (`#/dia`): plan del día con horas, bandeja de «algún día», pendientes de días anteriores (un botón los pasa a hoy) y **hábitos agrupados en rutinas** (mañana, tarde, noche) con días de la semana, rachas, % de cumplimiento y un mapa de calor de 12 semanas.
+- **Salud** (`#/salud`): pasos con objetivo y gráfico de 14 días, sueño y peso; **comidas con calorías y proteína calculadas por la IA** (o apuntar con un toque lo planificado en la semana); entreno con ejercicios, series, reps y kilos.
+- **Mi rutina**: con tu altura, peso, edad, días de gimnasio, minutos, objetivo, nivel, material y lesiones calcula tus kcal y proteína (Mifflin-St Jeor) y la IA diseña una **rutina por días**. Desde «Entreno» la sigues ejercicio a ejercicio y ves lo que levantaste la última vez.
+- **Jarvis** (`#/jarvis`, el botón azul o Ctrl/⌘ + J): chat con **voz** (dictado y lectura en voz alta, en navegadores que lo soportan). Le llega un resumen de todos tus datos y puede **apuntar gastos e ingresos, crear y completar tareas, crear y marcar hábitos, apuntar pasos, comidas y ejercicios, planificar recetas y llevarte a una página**. También responde «¿cómo voy de dinero?», «organízame el día» o «¿qué ceno?». Puedes pegarle un extracto del banco y que apunte los movimientos.
+- **Cocina** (`#/cocina`): el recetario de siempre, con su submenú (Recetas, Semana, Lista, Añadir).
+
+Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acciones, el navegador las valida una a una (`limpiarAccion` en `js/calculos.js`: tipos, rangos, fechas e ids) y las guarda con tu sesión, como si lo hicieras a mano. La conversación se queda en el navegador.
+
+## Qué hace el recetario
 
 - **Compartir con Sartén**: en Android, instalada, un enlace o el propio vídeo desde la galería (se abre Sartén e importa solo); en iPhone, con el Atajo «Sartén», que coge el vídeo que acabas de guardar de TikTok y guarda la receta sin abrir nada.
 - **Importar con IA** desde:
@@ -49,15 +61,20 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 ## Estructura
 
 ```
-index.html            Página única (router por hash: #/, #/explorar, #/semana, #/lista, #/receta/:id, #/nueva)
+index.html            Página única (router por hash: #/, #/dinero, #/dia, #/salud, #/jarvis, #/cocina, #/explorar, #/semana, #/lista, #/receta/:id, #/nueva)
 css/styles.css        Todo el diseño
-js/app.js             Vistas y navegación
+js/app.js             Vistas del recetario y navegación
+js/vida.js            Panel de vida: Hoy, Dinero, Día y Salud (con los gráficos)
+js/jarvis.js          Jarvis: chat, voz, contexto que se le envía y ejecución de sus acciones
+js/calculos.js        Cálculos sin red: resúmenes de dinero, rachas, calorías y validación de acciones
+js/util.js            Utilidades compartidas (escapar HTML, fechas, euros)
 js/store.js           Datos en Supabase, con copia en el navegador para usarla sin conexión
 js/lista.js           Junta, suma y escala ingredientes (lista de la compra y raciones)
 js/enlaces.js         Reproductor embebido, detección de duplicados y enlaces compartidos
 js/config.js          URL y clave pública de Supabase
 manifest.webmanifest  Nombre, iconos, accesos directos y "compartir con Sartén"
 sw.js                 Service worker: guarda la app para abrirla sin conexión
+api/ia.js             Función serverless: Jarvis, rutina de gimnasio y calorías con IA
 api/importar.js       Función serverless: enlace / vídeo / texto → receta con IA
 api/atajo.js          Atajo de iPhone: sube el vídeo a Supabase e importa y guarda la receta sin abrir la web
 api/ping.js           Lo llama un cron cada día para que Supabase no pause el proyecto
@@ -72,7 +89,7 @@ dev.js                Servidor local sin dependencias (npm run dev)
 ### 1. Supabase
 
 1. Crea un proyecto en https://supabase.com (plan gratuito).
-2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay.
+2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas` y `perfil`).
 3. **Authentication → Users → Add user**: crea tu usuario con correo y contraseña (si ya lo tienes, sáltatelo).
 4. **Authentication → Sign In / Providers**: desactiva **Allow new users to sign up**. Así nadie más puede crearse una cuenta.
 5. **Project Settings → API**: copia *Project URL* y *anon public key* en `js/config.js` y en `.env`.
@@ -88,7 +105,7 @@ Necesitas Node 20.12 o superior (`node -v`).
 
 ```bash
 npm run dev     # http://localhost:3000
-npm test        # pruebas del lector de webs, los enlaces y la lista de la compra
+npm test        # pruebas del lector de webs, los enlaces, la lista de la compra y los cálculos del panel
 ```
 
 ### 3. Vercel
@@ -126,7 +143,21 @@ La primera vez iOS te pedirá permiso para leer Fotos y para conectarse a tu web
 
 El service worker pide siempre la versión nueva a la red y solo usa lo guardado si no hay conexión. Así cada despliegue se ve al momento, sin tener que tocar ninguna versión de caché.
 
+### Atajo «Pasos a Sartén» (pasos automáticos desde Salud)
+
+Usa el mismo `ATAJO_TOKEN`. En **Atajos → Automatización → +**, *Hora del día* (por ejemplo, 23:30, *Ejecutar inmediatamente*):
+
+1. **Buscar muestras de salud**: *Tipo* **Pasos**, *Fecha de inicio* **es hoy**.
+2. **Calcular estadísticas** → **Suma** de *Muestras de salud*.
+3. **Obtener contenido de URL** `https://TU-WEB.vercel.app/api/atajo` → Método **POST**, *Encabezados* `Authorization` = `Bearer TU_TOKEN`, *Cuerpo* **JSON** con `pasos` = *Resultado del cálculo*.
+
+Los pasos se guardan en el día de hoy (hora de Madrid; cámbiala con `TZ_ATAJO`). También puedes mandar `fecha` (`AAAA-MM-DD`).
+
 ## Ideas para seguir
+
+- Importar el CSV del banco directamente (de momento: pegar el extracto a Jarvis).
+- Gráfico de peso a lo largo del tiempo (los datos ya se guardan en `dias`).
+- Avisos (notificaciones push) de hábitos y tareas con hora.
 
 - Raciones distintas para cada comida del calendario.
 - Restaurar desde la copia de seguridad (ahora se puede cargar a mano desde el Table Editor de Supabase).

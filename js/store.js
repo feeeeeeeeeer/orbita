@@ -119,6 +119,48 @@ export async function saveLista(cambios) {
   guardarCopia('lista', { ...copia('lista'), ...cambios });
 }
 
+/* ---------- Panel de vida: movimientos, tareas, hábitos, dias, entrenos, ingestas y perfil ---------- */
+// Mismo patrón que el calendario: cada tabla se lee entera y se filtra aquí, con copia sin conexión.
+// ponytail: unos miles de filas al año por tabla; filtrar por fecha en Supabase si algún día pesa.
+
+export const VIDA = ['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas'];
+
+export const filas = (tabla, orden = 'creado') =>
+  leer(sb.from(tabla).select('*').order(orden), tabla, () => copia(tabla));
+
+// Inserta o actualiza (si trae id, o la clave primaria en dias). Devuelve la fila guardada.
+export async function guardarFila(tabla, fila) {
+  const { data, error } = await sb.from(tabla).upsert(fila).select().single();
+  if (error) throw error;
+  guardarCopia(tabla, [...(copia(tabla) ?? []).filter(f => !mismaFila(f, data)), data]);
+  return data;
+}
+
+export async function borrarFila(tabla, id) {
+  const { error } = await sb.from(tabla).delete().eq('id', id);
+  if (error) throw error;
+  guardarCopia(tabla, (copia(tabla) ?? []).filter(f => f.id !== id));
+}
+
+const mismaFila = (a, b) => (a.id ? a.id === b.id : a.fecha === b.fecha);
+
+// dias: una fila por fecha. Solo cambia los campos que le pases.
+export async function guardarDia(fecha, cambios) {
+  const actual = (await filas('dias', 'fecha')).find(d => d.fecha === fecha);
+  return guardarFila('dias', { ...actual, ...cambios, fecha, user_id: (await user()).id });
+}
+
+export async function getPerfil() {
+  return (await leer(sb.from('perfil').select('*').maybeSingle(), 'perfil', () => copia('perfil'))) ?? {};
+}
+
+export async function savePerfil(cambios) {
+  const { data, error } = await sb.from('perfil').upsert({ ...(await getPerfil()), ...cambios, user_id: (await user()).id }).select().single();
+  if (error) throw error;
+  guardarCopia('perfil', data);
+  return data;
+}
+
 /* ---------- Cuenta ---------- */
 
 export async function user() {
@@ -148,19 +190,24 @@ async function cabeceras() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-// { url?, texto?, video? (ruta en el bucket de vídeos), etiquetas? } → receta
-export async function importar(datos) {
-  const res = await fetch('api/importar', {
+async function api(ruta, datos, sinServidor) {
+  const res = await fetch(ruta, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await cabeceras()) },
     body: JSON.stringify(datos),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw Object.assign(new Error(body.error || 'La importación no está disponible. Arranca el proyecto con "npm run dev".'), { codigo: body.codigo });
-  }
+  if (!res.ok) throw Object.assign(new Error(body.error || sinServidor), { codigo: body.codigo });
   return body;
 }
+
+// { url?, texto?, video? (ruta en el bucket de vídeos), etiquetas? } → receta
+export const importar = datos =>
+  api('api/importar', datos, 'La importación no está disponible. Arranca el proyecto con "npm run dev".');
+
+// { tarea: 'jarvis' | 'rutina' | 'kcal', … } → ver api/ia.js
+export const ia = datos =>
+  api('api/ia', datos, 'La IA no está disponible. Arranca el proyecto con "npm run dev".');
 
 /* ---------- Vídeos: se suben a una carpeta privada y se quedan como archivo de la receta ---------- */
 
@@ -184,8 +231,8 @@ export async function urlVideo(path) {
 /* ---------- Copia de seguridad ---------- */
 
 export async function copiaDeSeguridad() {
-  const [recetas, todas, lista] = await Promise.all([list(), comidas(), getLista()]);
-  return { exportado: new Date().toISOString(), recetas, comidas: todas, lista };
+  const [recetas, todas, lista, perfil, ...vida] = await Promise.all([list(), comidas(), getLista(), getPerfil(), ...VIDA.map(t => filas(t))]);
+  return { exportado: new Date().toISOString(), recetas, comidas: todas, lista, perfil, ...Object.fromEntries(VIDA.map((t, i) => [t, vida[i]])) };
 }
 
 /* ---------- Imágenes ---------- */

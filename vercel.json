@@ -1,9 +1,19 @@
 {
   "functions": {
-    "api/importar.js": { "maxDuration": 300 },
-    "api/atajo.js": { "maxDuration": 300 }
+    "api/importar.js": {
+      "maxDuration": 300
+    },
+    "api/atajo.js": {
+      "maxDuration": 300
+    },
+    "api/ia.js": {
+      "maxDuration": 60
+    }
   },
   "crons": [
-    { "path": "/api/ping", "schedule": "0 9 * * *" }
+    {
+      "path": "/api/ping",
+      "schedule": "0 9 * * *"
+    }
   ]
 }

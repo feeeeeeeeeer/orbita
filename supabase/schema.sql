@@ -90,3 +90,114 @@ create policy "mis videos" on storage.objects
   for all to authenticated
   using (bucket_id = 'videos' and (storage.foldername(name))[1] = auth.uid()::text)
   with check (bucket_id = 'videos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- =====================================================================
+-- Panel de vida: dinero, día (tareas y hábitos), salud y perfil.
+-- =====================================================================
+
+-- ---------- Dinero: lo que cobro y lo que gasto ----------
+create table if not exists public.movimientos (
+  id        uuid primary key default gen_random_uuid(),
+  user_id   uuid not null default auth.uid() references auth.users on delete cascade,
+  fecha     date not null default current_date,
+  tipo      text not null check (tipo in ('ingreso', 'gasto')),
+  importe   numeric(12, 2) not null check (importe > 0),
+  categoria text not null default 'otros',
+  concepto  text not null default '',
+  creado    timestamptz not null default now()
+);
+create index if not exists movimientos_usuario_fecha on public.movimientos (user_id, fecha);
+
+-- ---------- Tareas: el plan del día (sin fecha = bandeja de entrada) ----------
+create table if not exists public.tareas (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users on delete cascade,
+  fecha      date,
+  hora       text not null default '',          -- 'HH:MM' o vacío
+  titulo     text not null,
+  hecha      boolean not null default false,
+  importante boolean not null default false,    -- «las 3 de hoy»
+  creado     timestamptz not null default now()
+);
+create index if not exists tareas_usuario_fecha on public.tareas (user_id, fecha);
+
+-- ---------- Hábitos y rutinas (mañana, tarde, noche) ----------
+create table if not exists public.habitos (
+  id      uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  nombre  text not null,
+  momento text not null default 'cualquiera' check (momento in ('mañana', 'tarde', 'noche', 'cualquiera')),
+  dias    jsonb not null default '[0,1,2,3,4,5,6]', -- días en que toca: 0 = lunes … 6 = domingo
+  hechos  jsonb not null default '[]',              -- ["AAAA-MM-DD", …] días cumplidos
+  creado  timestamptz not null default now()
+);
+
+-- ---------- Un registro por día: pasos, sueño, ánimo y diario ----------
+create table if not exists public.dias (
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  fecha   date not null,
+  pasos   int check (pasos >= 0),
+  sueno   numeric(3, 1) check (sueno >= 0 and sueno <= 24),
+  animo   int check (animo between 1 and 5),
+  peso    numeric(5, 1) check (peso > 0),
+  nota    text not null default '',
+  primary key (user_id, fecha)
+);
+
+-- ---------- Entrenos: cada ejercicio hecho ----------
+create table if not exists public.entrenos (
+  id        uuid primary key default gen_random_uuid(),
+  user_id   uuid not null default auth.uid() references auth.users on delete cascade,
+  fecha     date not null default current_date,
+  ejercicio text not null,
+  series    int check (series > 0),
+  reps      int check (reps > 0),
+  kg        numeric(6, 2) check (kg >= 0),
+  minutos   int check (minutos > 0),
+  creado    timestamptz not null default now()
+);
+create index if not exists entrenos_usuario_fecha on public.entrenos (user_id, fecha);
+
+-- ---------- Lo que como (con calorías estimadas por la IA o a mano) ----------
+create table if not exists public.ingestas (
+  id        uuid primary key default gen_random_uuid(),
+  user_id   uuid not null default auth.uid() references auth.users on delete cascade,
+  fecha     date not null default current_date,
+  momento   text not null check (momento in ('desayuno', 'comida', 'merienda', 'cena')),
+  texto     text not null,
+  kcal      int check (kcal >= 0),
+  proteinas int check (proteinas >= 0),
+  receta_id uuid references public.recetas on delete set null,
+  creado    timestamptz not null default now()
+);
+create index if not exists ingestas_usuario_fecha on public.ingestas (user_id, fecha);
+
+-- ---------- Perfil: datos físicos, objetivos y la rutina que genera la IA ----------
+create table if not exists public.perfil (
+  user_id        uuid primary key default auth.uid() references auth.users on delete cascade,
+  nombre         text not null default '',
+  altura         int check (altura between 100 and 250),     -- cm
+  peso           numeric(5, 1) check (peso between 30 and 300), -- kg
+  edad           int check (edad between 12 and 100),
+  sexo           text check (sexo in ('hombre', 'mujer')),
+  dias_gym       int not null default 3 check (dias_gym between 0 and 7),
+  minutos        int not null default 60 check (minutos between 15 and 180),
+  objetivo       text not null default 'mantener',
+  nivel          text not null default 'principiante',
+  material       text not null default 'gimnasio',
+  notas          text not null default '',               -- lesiones, preferencias…
+  objetivo_pasos int not null default 10000 check (objetivo_pasos > 0),
+  presupuesto    numeric(12, 2) check (presupuesto > 0),  -- gasto máximo al mes
+  rutina         jsonb                                     -- la última rutina generada
+);
+
+-- ---------- Seguridad: cada fila solo es visible y editable por su dueño ----------
+do $$
+declare t text;
+begin
+  foreach t in array array['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'perfil'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists "cada uno lo suyo" on public.%I', t);
+    execute format('create policy "cada uno lo suyo" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
+  end loop;
+end $$;

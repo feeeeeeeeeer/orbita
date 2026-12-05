@@ -7,7 +7,7 @@ import { esc, toast, hoy, sumarDias, lunesDe, diaSemana, euros, numero } from '.
 import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion } from './calculos.js';
 
 const $app = document.getElementById('app');
-const CLAVE = 'sarten.jarvis';
+const CLAVE = 'orbita.jarvis';
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 const leerHistorial = () => { try { return JSON.parse(localStorage.getItem(CLAVE)) ?? []; } catch { return []; } };

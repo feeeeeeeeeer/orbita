@@ -10,9 +10,9 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 /* ---------- Copia local para usarla sin conexión ---------- */
 
-const copia = k => JSON.parse(localStorage.getItem(`sarten.copia.${k}`) ?? 'null');
+const copia = k => JSON.parse(localStorage.getItem(`orbita.copia.${k}`) ?? 'null');
 function guardarCopia(k, v) {
-  try { localStorage.setItem(`sarten.copia.${k}`, JSON.stringify(v)); } catch { /* sin espacio: seguimos sin copia */ }
+  try { localStorage.setItem(`orbita.copia.${k}`, JSON.stringify(v)); } catch { /* sin espacio: seguimos sin copia */ }
 }
 // supabase-js no lanza: devuelve { error }. Sin red el mensaje es "Failed to fetch" o parecido.
 const sinRed = err => !navigator.onLine || /fetch|network|load failed/i.test(err?.message ?? '');

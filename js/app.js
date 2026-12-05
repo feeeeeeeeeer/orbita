@@ -104,7 +104,7 @@ async function vistaInicio() {
 
   $app.innerHTML = `
     <section class="hero">
-      <h1 class="hero__title">Sartén.</h1>
+      <h1 class="hero__title">Órbita.</h1>
       <p class="hero__sub">Lo que veo en TikTok, Instagram y la web, listo para cocinar.</p>
       <div class="hero__ctas">
         <a class="btn btn--primary" href="#/nueva">Añadir receta</a>
@@ -197,7 +197,7 @@ async function vistaExplorar(q) {
     pintar();
   }));
   document.getElementById('exportar').addEventListener('click', async () => {
-    descargar(`sarten-${hoy()}.json`, await store.copiaDeSeguridad());
+    descargar(`orbita-${hoy()}.json`, await store.copiaDeSeguridad());
     toast('Copia descargada');
   });
   pintar();

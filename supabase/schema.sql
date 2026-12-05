@@ -201,3 +201,10 @@ begin
     execute format('create policy "cada uno lo suyo" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
   end loop;
 end $$;
+
+-- ---------- Permisos de la API ----------
+-- Los proyectos nuevos de Supabase ya no dan acceso automático a las tablas desde la API: hay que
+-- concederlo. RLS (arriba) sigue decidiendo qué filas ve cada uno; anon (sin sesión) no entra.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated, service_role;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated, service_role;

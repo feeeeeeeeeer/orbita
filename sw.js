@@ -1,7 +1,7 @@
 // Service worker: guarda la app para que abra rápido y también sin conexión.
 // Red primero (así siempre ves la última versión) y, si no hay red, lo último guardado.
 // Las recetas en sí las guarda js/store.js en el navegador.
-const CACHE = 'sarten-v3';
+const CACHE = 'orbita-v1';
 const BASICO = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/lista.js', 'js/enlaces.js', 'js/config.js',
   'js/util.js', 'js/calculos.js', 'js/vida.js', 'js/jarvis.js',
   'img/icon.svg', 'img/icon-192.png', 'manifest.webmanifest'];
@@ -21,7 +21,7 @@ const guardar = (req, r) => {
   return r;
 };
 
-// Compartir con Sartén desde otra app (share_target del manifest, Android): un enlace, un texto o el
+// Compartir con Órbita desde otra app (share_target del manifest, Android): un enlace, un texto o el
 // propio vídeo. Se deja en la caché y la app lo recoge en #/nueva?compartido=1 (ver recogerCompartido).
 async function recibirCompartido(req) {
   const f = await req.formData();

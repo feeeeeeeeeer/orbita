@@ -34,4 +34,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end('No encontrado');
   }
-}).listen(PORT, () => console.log(`Sartén en http://localhost:${PORT}`));
+}).listen(PORT, () => console.log(`Órbita en http://localhost:${PORT}`));

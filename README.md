@@ -1,6 +1,6 @@
-# Sartén 🍳
+# Órbita 🪐
 
-Mi página de vida: **dinero, día (tareas, hábitos y rutinas), salud (pasos, comidas y entreno), recetario** y **Jarvis**, un asistente con voz que lo conoce todo y actúa por mí. Empezó siendo mi recetario personal. Guardo las recetas que veo en **TikTok, Instagram, YouTube o cualquier web**: las comparto con Sartén desde la propia app, la IA saca los ingredientes y los pasos, y quedan clasificadas por **desayuno, comida, merienda y cena**, por **sana o gocheo** y con etiquetas. Desde ahí planifico la semana y saco la lista de la compra.
+Mi página de vida: **dinero, día (tareas, hábitos y rutinas), salud (pasos, comidas y entreno), recetario** y **Jarvis**, un asistente con voz que lo conoce todo y actúa por mí. Empezó siendo mi recetario personal. Guardo las recetas que veo en **TikTok, Instagram, YouTube o cualquier web**: las comparto con Órbita desde la propia app, la IA saca los ingredientes y los pasos, y quedan clasificadas por **desayuno, comida, merienda y cena**, por **sana o gocheo** y con etiquetas. Desde ahí planifico la semana y saco la lista de la compra.
 
 El diseño está inspirado en las páginas de producto de Apple: tipografía grande, mucho espacio, barra de navegación translúcida y estanterías con scroll horizontal. Funciona en móvil, tablet y ordenador, y tiene modo oscuro.
 
@@ -18,9 +18,9 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 
 ## Qué hace el recetario
 
-- **Compartir con Sartén**: en Android, instalada, un enlace o el propio vídeo desde la galería (se abre Sartén e importa solo); en iPhone, con el Atajo «Sartén», que coge el vídeo que acabas de guardar de TikTok y guarda la receta sin abrir nada.
+- **Compartir con Órbita**: en Android, instalada, un enlace o el propio vídeo desde la galería (se abre Órbita e importa solo); en iPhone, con el Atajo «Órbita», que coge el vídeo que acabas de guardar de TikTok y guarda la receta sin abrir nada.
 - **Importar con IA** desde:
-  - **TikTok**: desde 2026 TikTok no deja leer la descripción desde fuera, así que se importa **del vídeo**: en TikTok, *Compartir → Guardar vídeo* y elígelo en Sartén (o compártelo desde la galería en Android). Si pegas solo el enlace, Sartén te lo pide y lo guarda junto a la receta.
+  - **TikTok**: desde 2026 TikTok no deja leer la descripción desde fuera, así que se importa **del vídeo**: en TikTok, *Compartir → Guardar vídeo* y elígelo en Órbita (o compártelo desde la galería en Android). Si pegas solo el enlace, Órbita te lo pide y lo guarda junto a la receta.
   - **YouTube**: Gemini ve el vídeo entero desde el enlace.
   - **Webs de recetas**: lee la receta estructurada (schema.org) que llevan casi todas.
   - **Instagram**: lee la descripción del post cuando Instagram lo deja.
@@ -47,7 +47,7 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 
 ## Cómo funciona la importación
 
-1. Comparto el vídeo con Sartén, o pego un enlace, subo un vídeo o pego un texto (o varias cosas a la vez).
+1. Comparto el vídeo con Órbita, o pego un enlace, subo un vídeo o pego un texto (o varias cosas a la vez).
 2. Si hay vídeo, el navegador lo sube a Supabase Storage (bucket privado `videos`). Vercel no acepta peticiones de más de 4,5 MB, así que a la función solo le llega la ruta.
 3. `api/importar.js` reúne todo lo que puede del enlace:
    - YouTube: endpoint oficial **oEmbed** (título, autor, miniatura). TikTok: también se consulta, pero hoy solo devuelve el reproductor; el autor sale del propio enlace.
@@ -72,7 +72,7 @@ js/store.js           Datos en Supabase, con copia en el navegador para usarla s
 js/lista.js           Junta, suma y escala ingredientes (lista de la compra y raciones)
 js/enlaces.js         Reproductor embebido, detección de duplicados y enlaces compartidos
 js/config.js          URL y clave pública de Supabase
-manifest.webmanifest  Nombre, iconos, accesos directos y "compartir con Sartén"
+manifest.webmanifest  Nombre, iconos, accesos directos y "compartir con Órbita"
 sw.js                 Service worker: guarda la app para abrirla sin conexión
 api/ia.js             Función serverless: Jarvis, rutina de gimnasio y calorías con IA
 api/importar.js       Función serverless: enlace / vídeo / texto → receta con IA
@@ -116,18 +116,18 @@ En **Project Settings → Environment Variables** pon las mismas variables del `
 
 El navegador solo deja instalar webs servidas por **https**, así que en el móvil se instala desde la versión publicada en Vercel:
 
-- **Android (Chrome)**: menú ⋮ → *Instalar aplicación*. Después: en TikTok, *Compartir → Guardar vídeo* y, desde la galería, *Compartir → Sartén*: importa el vídeo y la receta sola. También puedes compartir enlaces de YouTube o de webs directamente.
-- **iPhone (Safari)**: botón Compartir → *Añadir a pantalla de inicio*. Safari no deja que una web aparezca en el menú Compartir, así que se usa el **Atajo «Sartén»** (abajo).
+- **Android (Chrome)**: menú ⋮ → *Instalar aplicación*. Después: en TikTok, *Compartir → Guardar vídeo* y, desde la galería, *Compartir → Órbita*: importa el vídeo y la receta sola. También puedes compartir enlaces de YouTube o de webs directamente.
+- **iPhone (Safari)**: botón Compartir → *Añadir a pantalla de inicio*. Safari no deja que una web aparezca en el menú Compartir, así que se usa el **Atajo «Órbita»** (abajo).
 
-### Atajo «Sartén» para iPhone
+### Atajo «Órbita» para iPhone
 
-Uso: en TikTok, *Guardar vídeo* y después *Compartir → Sartén*. El atajo coge el vídeo que acabas de guardar, lo sube a tu Supabase, la IA saca la receta y **se guarda sola**; te llega una notificación con el título. Si el enlace ya lo tenías, te avisa y no gasta IA. También sirve con enlaces de YouTube o de webs (sin guardar nada).
+Uso: en TikTok, *Guardar vídeo* y después *Compartir → Órbita*. El atajo coge el vídeo que acabas de guardar, lo sube a tu Supabase, la IA saca la receta y **se guarda sola**; te llega una notificación con el título. Si el enlace ya lo tenías, te avisa y no gasta IA. También sirve con enlaces de YouTube o de webs (sin guardar nada).
 
 Necesita en Vercel (y en `.env` para probar en local) `SUPABASE_SERVICE_ROLE_KEY`, `ATAJO_USER_ID` y `ATAJO_TOKEN` (ver `.env.example`). Cómo funciona por dentro: `api/atajo.js`.
 
 Móntalo en la app **Atajos** → **+** (cambia `TU-WEB` por tu dominio de Vercel y `TU_TOKEN` por el de `ATAJO_TOKEN`):
 
-1. Toca el icono **ⓘ** (ajustes del atajo) → activa **Mostrar en hoja de compartir** y en *Tipos* deja solo **URL** y **Texto**. Ponle de nombre **Sartén**.
+1. Toca el icono **ⓘ** (ajustes del atajo) → activa **Mostrar en hoja de compartir** y en *Tipos* deja solo **URL** y **Texto**. Ponle de nombre **Órbita**.
 2. **Buscar fotos**: añade los filtros *Tipo de contenido multimedia* **es Vídeo** y *Fecha de creación* **está en los últimos 10 minutos**; *Ordenar por* **Fecha de creación**, **Más reciente primero**, *Limitar* **1**.
 3. **Si** *Fotos* **tiene algún valor**:
    1. **Obtener contenido de URL** `https://TU-WEB.vercel.app/api/atajo` → *Mostrar más*: Método **GET**, *Encabezados* `Authorization` = `Bearer TU_TOKEN`.
@@ -143,7 +143,7 @@ La primera vez iOS te pedirá permiso para leer Fotos y para conectarse a tu web
 
 El service worker pide siempre la versión nueva a la red y solo usa lo guardado si no hay conexión. Así cada despliegue se ve al momento, sin tener que tocar ninguna versión de caché.
 
-### Atajo «Pasos a Sartén» (pasos automáticos desde Salud)
+### Atajo «Pasos a Órbita» (pasos automáticos desde Salud)
 
 Usa el mismo `ATAJO_TOKEN`. En **Atajos → Automatización → +**, *Hora del día* (por ejemplo, 23:30, *Ejecutar inmediatamente*):
 

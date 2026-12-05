@@ -115,7 +115,7 @@ async function vistaInicio() {
     ${recetas.length ? '' : `
       <section class="empty wrap">
         <h2>Aún no hay recetas.</h2>
-        <p>Comparte un vídeo de TikTok o Instagram con Sartén, o pega el enlace, y la IA saca los ingredientes y los pasos.</p>
+        <p>Comparte un vídeo de TikTok o Instagram con Órbita, o pega el enlace, y la IA saca los ingredientes y los pasos.</p>
         <a class="btn btn--primary" href="#/nueva">Añadir la primera</a>
       </section>`}
 
@@ -293,7 +293,7 @@ async function vistaReceta(id) {
       </footer>
     </article>`;
 
-  document.title = `${r.titulo} | Sartén`;
+  document.title = `${r.titulo} | Órbita`;
   const art = $app.querySelector('.receta');
   let raciones = r.raciones;
   $app.querySelectorAll('[data-raciones]').forEach(b => b.addEventListener('click', () => {
@@ -369,7 +369,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
     ${r ? '' : `
     <section class="importar wrap wrap--narrow">
       <h2>Importar con IA</h2>
-      <p>Comparte el vídeo con Sartén desde TikTok o Instagram, o pega aquí el enlace (también de YouTube o de cualquier web de recetas). La IA rellena el formulario y tú revisas antes de guardar.</p>
+      <p>Comparte el vídeo con Órbita desde TikTok o Instagram, o pega aquí el enlace (también de YouTube o de cualquier web de recetas). La IA rellena el formulario y tú revisas antes de guardar.</p>
       <form id="fImportar" class="importar__form">
         <input type="url" name="url" placeholder="https://www.tiktok.com/@usuario/video/…" aria-label="Enlace del vídeo o la web">
         <button class="btn btn--primary" type="submit">Importar</button>
@@ -574,7 +574,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
   }
 }
 
-// sw.js deja lo que se comparte con Sartén (enlace, texto y/o el propio vídeo) en la caché.
+// sw.js deja lo que se comparte con Órbita (enlace, texto y/o el propio vídeo) en la caché.
 // Se recoge una sola vez y se borra.
 async function recogerCompartido() {
   const datos = await caches.match('compartido/datos');
@@ -829,7 +829,7 @@ async function vistaLista(q) {
 function vistaEntrar() {
   $app.innerHTML = `
     <section class="auth wrap">
-      <h1>Entra en Sartén.</h1>
+      <h1>Entra en Órbita.</h1>
       <p>Tu día, tu dinero, tu salud y tu recetario. Y Jarvis.</p>
       <form id="fEntrar" class="auth__form auth__form--cuenta">
         <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" aria-label="Correo">
@@ -869,7 +869,7 @@ async function router() {
   const q = new URLSearchParams(qs);
   const seccion = partes[0] === 'editar' ? 'nueva' : partes[0] === 'receta' ? 'explorar' : partes[0] ?? 'hoy';
   const cocina = ['cocina', 'explorar', 'semana', 'lista', 'nueva'].includes(seccion);
-  document.title = 'Sartén';
+  document.title = 'Órbita';
   // Menú principal y pestañas: la sección; submenú de cocina: la página dentro de cocina.
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', a.dataset.nav === (cocina ? 'cocina' : seccion)));
   document.querySelectorAll('[data-sub]').forEach(a => a.toggleAttribute('aria-current', a.dataset.sub === seccion));

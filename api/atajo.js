@@ -1,9 +1,9 @@
 // Atajo de iPhone: Safari no deja que una web reciba lo que se comparte, así que un Atajo de iOS
-// habla directamente con Sartén. Con el token del atajo (cabecera Authorization: Bearer <ATAJO_TOKEN>):
+// habla directamente con Órbita. Con el token del atajo (cabecera Authorization: Bearer <ATAJO_TOKEN>):
 //   GET  /api/atajo                          → { ruta, subida }  subida: URL firmada para hacer PUT del vídeo
 //                                               directamente a Supabase (Vercel no acepta más de 4,5 MB).
 //   POST /api/atajo { url?, texto?, ruta? }  → { mensaje, enlace }  importa con la IA y guarda la receta.
-//   POST /api/atajo { pasos, fecha? }        → { mensaje }  guarda los pasos del día (atajo «Pasos a Sartén»).
+//   POST /api/atajo { pasos, fecha? }        → { mensaje }  guarda los pasos del día (atajo «Pasos a Órbita»).
 // Escribe con la clave de servicio de Supabase, siempre en la carpeta y las filas de ATAJO_USER_ID.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { importarReceta, mensajeError, canonica } from './importar.js';
@@ -72,7 +72,7 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
   } catch (err) {
     await borrarVideo();
     if (err.codigo === 'subir_video') {
-      return { status: 422, mensaje: 'No encuentro el vídeo. Guárdalo primero (en TikTok: Compartir → Guardar vídeo) y vuelve a compartirlo con Sartén.' };
+      return { status: 422, mensaje: 'No encuentro el vídeo. Guárdalo primero (en TikTok: Compartir → Guardar vídeo) y vuelve a compartirlo con Órbita.' };
     }
     if (err.status) return { status: err.status, mensaje: err.message };
     throw err;
@@ -93,7 +93,7 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
   return { status: 201, mensaje: [`Guardada: ${nueva.titulo}.`, d.nota].filter(Boolean).join(' '), enlace: enRecetario(nueva.id) };
 }
 
-// POST { pasos, fecha? }: el atajo «Pasos a Sartén» manda los pasos del día que lee de la app Salud.
+// POST { pasos, fecha? }: el atajo «Pasos a Órbita» manda los pasos del día que lee de la app Salud.
 // Si ya había fila de ese día, solo cambia los pasos (merge-duplicates conserva el resto).
 async function guardarPasos({ pasos, fecha }) {
   const n = Math.round(Number(String(pasos).replace(/[.\s]/g, '').replace(',', '.')));

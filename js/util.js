@@ -37,3 +37,17 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 const EUR0 = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 export const euros = (n, decimales = true) => (decimales ? EUR : EUR0).format(n);
 export const numero = n => new Intl.NumberFormat('es-ES').format(n);
+
+// Texto de la IA: párrafos, saltos de línea, **negrita** y listas con «- » o «1. ».
+export function formatear(texto) {
+  const negrita = s => s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  const vineta = /^\s*(?:[-•*]|\d+[.)])\s+/;
+  return esc(texto).split(/\n{2,}/).map(bloque => {
+    const lineas = bloque.split('\n');
+    if (lineas.every(l => vineta.test(l))) {
+      const tag = /^\s*\d/.test(lineas[0]) ? 'ol' : 'ul';
+      return `<${tag}>${lineas.map(l => `<li>${negrita(l.replace(vineta, ''))}</li>`).join('')}</${tag}>`;
+    }
+    return `<p>${negrita(lineas.join('<br>'))}</p>`;
+  }).join('');
+}

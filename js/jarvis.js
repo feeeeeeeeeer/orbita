@@ -3,15 +3,15 @@
 // validan aquí (calculos.js → limpiarAccion) y se guardan con tu sesión, como si las hicieras a mano.
 // La conversación se queda en este navegador.
 import * as store from './store.js';
-import { esc, toast, hoy, sumarDias, lunesDe, diaSemana, euros, numero } from './util.js';
+import { esc, toast, hoy, sumarDias, lunesDe, diaSemana, euros, numero, formatear } from './util.js';
 import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion } from './calculos.js';
 
 const $app = document.getElementById('app');
 const CLAVE = 'orbita.jarvis';
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+// Historial de la versión anterior (una sola conversación): solo se lee para migrarlo.
 const leerHistorial = () => { try { return JSON.parse(localStorage.getItem(CLAVE)) ?? []; } catch { return []; } };
-const guardarHistorial = h => { try { localStorage.setItem(CLAVE, JSON.stringify(h.slice(-50))); } catch { /* sin espacio */ } };
 const vozActiva = () => { try { return localStorage.getItem(`${CLAVE}.voz`) === '1'; } catch { return false; } };
 
 export function mostrarOrbe(on) {
@@ -143,8 +143,9 @@ async function ejecutar(acciones) {
 
 /* ---------- voz ---------- */
 
-function hablar(texto) {
-  if (!vozActiva() || !('speechSynthesis' in window)) return;
+// Lee en voz alta. Sin «forzar» solo habla si está activado «Leer en voz alta».
+function hablar(texto, forzar = false) {
+  if ((!forzar && !vozActiva()) || !('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(texto);
   u.lang = 'es-ES';
@@ -153,6 +154,62 @@ function hablar(texto) {
   speechSynthesis.speak(u);
 }
 
+/* ---------- conversaciones (varias, como en OpenJarvis) ---------- */
+
+const CLAVE_CHATS = `${CLAVE}.chats`;
+
+function leerChats() {
+  try {
+    const guardado = JSON.parse(localStorage.getItem(CLAVE_CHATS));
+    if (guardado?.chats) return guardado;
+  } catch { /* corrupto: se empieza de cero */ }
+  // Migra el historial antiguo (una sola conversación) la primera vez.
+  const viejo = leerHistorial();
+  if (!viejo.length) return { activo: null, chats: {} };
+  const id = nuevoId();
+  return { activo: id, chats: { [id]: { id, titulo: tituloDe(viejo[0].texto), actualizado: Date.now(), mensajes: viejo } } };
+}
+function guardarChats(estado) {
+  // ponytail: sin límite de conversaciones; recortar las más viejas si localStorage se llena
+  for (const c of Object.values(estado.chats)) c.mensajes = c.mensajes.slice(-50);
+  try { localStorage.setItem(CLAVE_CHATS, JSON.stringify(estado)); } catch { /* sin espacio */ }
+}
+const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const tituloDe = t => (t.length > 40 ? `${t.slice(0, 40).trimEnd()}…` : t);
+
+function haceCuanto(ms) {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 1) return 'Ahora mismo';
+  if (min < 60) return `Hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `Hace ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'Ayer' : `Hace ${d} días`;
+}
+
+/* ---------- iconos (Lucide, los mismos de OpenJarvis) ---------- */
+
+const ICONOS = {
+  panelIzq: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  panelDer: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  mas: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  buscar: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  chispas: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+  micro: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  enviar: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  copiar: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  ok: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  fallo: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  voz: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+  cerrar: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  papelera: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  almohadilla: '<path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/>',
+  rayo: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  pulso: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+};
+const ic = (n, t = 16) => `<svg viewBox="0 0 24 24" width="${t}" height="${t}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n]}</svg>`;
+
 /* ---------- vista ---------- */
 
 const SUGERENCIAS = [
@@ -160,87 +217,243 @@ const SUGERENCIAS = [
   'Organízame el día',
   '¿Qué ceno hoy?',
   'He gastado 23,50 € en el súper',
-  'Apunta 8.000 pasos',
-  'Crea el hábito de leer 20 minutos por la noche',
 ];
 
-const burbuja = m => `
-  <li class="msg msg--${m.rol}">
-    <p>${esc(m.texto).replace(/\n/g, '<br>')}</p>
-    ${m.hechos?.length ? `<ul class="msg__hechos">${m.hechos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-  </li>`;
+const saludo = () => {
+  const h = new Date().getHours();
+  return h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
+};
 
-export async function vistaJarvis(q) {
-  let historial = leerHistorial();
-  $app.innerHTML = `
-    <div class="jarvis">
-      <header class="jarvis__head wrap wrap--narrow">
-        <span class="orbe orbe--grande" id="orbeGrande" aria-hidden="true"><span class="orbe__nucleo"></span></span>
-        <div class="jarvis__titulo">
-          <h1>Jarvis</h1>
-          <p class="jarvis__estado" id="estado" role="status">A tu servicio.</p>
-        </div>
-        <div class="jarvis__opciones">
-          <label class="interruptor"><input type="checkbox" id="voz" ${vozActiva() ? 'checked' : ''}><span>Leer en voz alta</span></label>
-          <button type="button" class="btn-texto" id="borrar">Borrar conversación</button>
-        </div>
-      </header>
+const tarjeta = h => {
+  const fallo = h.startsWith('No he podido');
+  return `<div class="oj-tool"><span class="oj-tool__icono${fallo ? ' oj-tool__icono--fallo' : ''}">${ic(fallo ? 'fallo' : 'ok', 13)}</span><span>${esc(h)}</span></div>`;
+};
 
-      <section class="wrap wrap--narrow">
-        <ol class="chat" id="chat" aria-live="polite"></ol>
-        <div class="sugerencias" id="sugerencias">${SUGERENCIAS.map(s => `<button type="button" class="etiqueta" data-sugerencia="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-      </section>
-
-      <form class="jarvis__form wrap wrap--narrow" id="fJarvis">
-        <textarea name="mensaje" rows="1" placeholder="Pídeme lo que quieras…" aria-label="Mensaje para Jarvis" autocomplete="off"></textarea>
-        ${SR ? `<button type="button" class="btn btn--secondary btn--icono" id="micro" aria-pressed="false" aria-label="Hablar">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : ''}
-        <button class="btn btn--primary" type="submit">Enviar</button>
-      </form>
+const mensaje = (m, i) => m.rol === 'yo'
+  ? `<div class="oj-msg oj-msg--yo"><div class="oj-burbuja" dir="auto">${esc(m.texto)}</div></div>`
+  : `<div class="oj-msg oj-msg--jarvis">
+      ${m.hechos?.length ? `<div class="oj-tools">${m.hechos.map(tarjeta).join('')}</div>` : ''}
+      <div class="oj-prosa" dir="auto">${formatear(m.texto)}</div>
+      <div class="oj-pie">
+        <button type="button" class="oj-icono" data-copiar="${i}" title="Copiar mensaje" aria-label="Copiar mensaje">${ic('copiar', 14)}</button>
+        <button type="button" class="oj-icono" data-leer="${i}" title="Leer en voz alta" aria-label="Leer en voz alta">${ic('voz', 14)}</button>
+      </div>
     </div>`;
 
+const miniDato = (icono, etiqueta, valor, unidad = '') => `
+  <div class="oj-dato">
+    <div class="oj-dato__et">${ic(icono, 10)}<span>${etiqueta}</span></div>
+    <div class="oj-dato__val">${valor}${unidad ? `<small>${unidad}</small>` : ''}</div>
+  </div>`;
+
+export async function vistaJarvis(q) {
+  let estadoChats = leerChats();
+  const sesion = { peticiones: 0, acciones: 0, latencia: null };
+  let resumenHoy = null;
+  let panelAbierto = (() => { try { return localStorage.getItem(`${CLAVE}.panel`) !== '0'; } catch { return true; } })() && innerWidth >= 1100;
+  let lateralAbierto = innerWidth >= 900;
+  let filtro = '';
+  let ocupado = false;
+
+  $app.innerHTML = `
+    <div class="oj" id="oj">
+      <div class="oj-fondo" aria-hidden="true"></div>
+      <aside class="oj-lateral" id="ojLateral">
+        <div class="oj-lateral__cab">
+          <button type="button" class="oj-icono" id="ojCerrarLateral" title="Ocultar barra lateral" aria-label="Ocultar barra lateral">${ic('panelIzq', 18)}</button>
+          <button type="button" class="oj-icono" id="ojNuevo" title="Nueva conversación" aria-label="Nueva conversación">${ic('mas', 18)}</button>
+        </div>
+        <div class="oj-modelo"><span class="oj-modelo__punto"></span><span>Jarvis · Gemini</span><kbd>⌘J</kbd></div>
+        <label class="oj-buscar">${ic('buscar', 14)}<input type="search" id="ojBuscar" placeholder="Buscar conversaciones…" aria-label="Buscar conversaciones"></label>
+        <div class="oj-lista" id="ojLista"></div>
+        <div class="oj-lateral__pie">
+          <label class="oj-ajuste"><span>${ic('voz', 16)} Leer en voz alta</span><input type="checkbox" id="voz" role="switch" ${vozActiva() ? 'checked' : ''}></label>
+        </div>
+      </aside>
+      <div class="oj-velo" id="ojVelo" hidden></div>
+
+      <section class="oj-centro">
+        <div class="oj-barra">
+          <button type="button" class="oj-icono" id="ojAbrirLateral" title="Mostrar barra lateral" aria-label="Mostrar barra lateral">${ic('panelIzq')}</button>
+          <span class="oj-barra__estado" id="estado" role="status"></span>
+          <button type="button" class="oj-icono" id="ojPanel" title="Panel del sistema (⌘I)" aria-label="Panel del sistema">${ic('panelDer')}</button>
+        </div>
+        <div class="oj-scroll" id="ojScroll"><div class="oj-mensajes" id="chat" aria-live="polite"></div></div>
+        <form class="oj-entrada" id="fJarvis">
+          <div class="oj-caja">
+            <textarea name="mensaje" rows="1" placeholder="Escribe a Jarvis…" aria-label="Mensaje para Jarvis" autocomplete="off"></textarea>
+            ${SR ? `<button type="button" class="oj-icono oj-micro" id="micro" aria-pressed="false" aria-label="Hablar" title="Hablar">${ic('micro')}</button>` : ''}
+            <button type="submit" class="oj-enviar" id="ojEnviar" aria-label="Enviar" disabled>${ic('enviar')}</button>
+          </div>
+          <p class="oj-ayuda"><kbd>Intro</kbd> para enviar · <kbd>Mayús+Intro</kbd> nueva línea</p>
+        </form>
+      </section>
+
+      <aside class="oj-sistema" id="ojSistema" aria-label="Sistema">
+        <div class="oj-sistema__cab"><span>Sistema</span><button type="button" class="oj-icono" id="ojCerrarPanel" aria-label="Cerrar panel">${ic('cerrar')}</button></div>
+        <div class="oj-sistema__cuerpo" id="ojSistemaCuerpo"></div>
+      </aside>
+    </div>`;
+
+  const oj = document.getElementById('oj');
   const chat = document.getElementById('chat');
+  const scroll = document.getElementById('ojScroll');
   const estado = document.getElementById('estado');
-  const orbe = document.getElementById('orbeGrande');
   const form = document.getElementById('fJarvis');
   const caja = form.mensaje;
-  const pintarChat = () => {
-    chat.innerHTML = historial.length ? historial.map(burbuja).join('')
-      : '<li class="msg msg--jarvis"><p>Buenas. Sé cómo van tu dinero, tus tareas, tus hábitos, tu salud y tu recetario. Pídeme que apunte algo, que te organice el día o que te diga qué cenar.</p></li>';
-    document.getElementById('sugerencias').hidden = historial.length > 0;
-    chat.lastElementChild?.scrollIntoView({ block: 'nearest' });
-  };
-  const ajustarAltura = () => { caja.style.height = 'auto'; caja.style.height = `${Math.min(caja.scrollHeight, 180)}px`; };
-  pintarChat();
+  const btnEnviar = document.getElementById('ojEnviar');
+  const lista = document.getElementById('ojLista');
 
-  let ocupado = false;
+  const activo = () => estadoChats.chats[estadoChats.activo] ?? null;
+  const mensajes = () => activo()?.mensajes ?? [];
+
+  const pintarLayout = () => {
+    oj.classList.toggle('oj--sin-lateral', !lateralAbierto);
+    oj.classList.toggle('oj--sin-panel', !panelAbierto);
+    document.getElementById('ojVelo').hidden = !(lateralAbierto && innerWidth < 900);
+  };
+
+  const pintarLista = () => {
+    const chats = Object.values(estadoChats.chats)
+      .filter(c => !filtro || c.titulo.toLowerCase().includes(filtro))
+      .sort((a, b) => b.actualizado - a.actualizado);
+    lista.innerHTML = chats.length ? chats.map(c => `
+      <div class="oj-conv"${c.id === estadoChats.activo ? ' aria-current="true"' : ''}>
+        <button type="button" class="oj-conv__abrir" data-abrir="${c.id}">
+          <span class="oj-conv__titulo">${esc(c.titulo)}</span>
+          <span class="oj-conv__fecha">${haceCuanto(c.actualizado)}</span>
+        </button>
+        <button type="button" class="oj-icono oj-conv__borrar" data-borrar="${c.id}" title="Borrar" aria-label="Borrar «${esc(c.titulo)}»">${ic('papelera', 14)}</button>
+      </div>`).join('')
+      : `<p class="oj-lista__vacia">${filtro ? 'Nada coincide' : 'Aún no hay conversaciones'}</p>`;
+  };
+
+  const pintarChat = (pensando = false) => {
+    const ms = mensajes();
+    if (!ms.length && !pensando) {
+      chat.innerHTML = `
+        <div class="oj-vacio">
+          <div class="oj-vacio__icono">${ic('chispas', 24)}</div>
+          <h2>${saludo()}${resumenHoy?.nombre ? `, ${esc(resumenHoy.nombre)}` : ''}</h2>
+          <p>Sé cómo van tu dinero, tus tareas, tus hábitos, tu salud y tu recetario. Pídeme que apunte algo, que te organice el día o qué cenar.</p>
+          <div class="oj-vacio__acciones">${SUGERENCIAS.map(s => `<button type="button" class="oj-sugerencia" data-sugerencia="${esc(s)}">${ic('chispas', 14)}${esc(s)}</button>`).join('')}</div>
+        </div>`;
+      oj.classList.add('oj--vacio');
+      return;
+    }
+    oj.classList.remove('oj--vacio');
+    chat.innerHTML = ms.map(mensaje).join('')
+      + (pensando ? '<div class="oj-puntos"><span></span><span></span><span></span><small>Pensando…</small></div>' : '');
+    scroll.scrollTop = scroll.scrollHeight;
+  };
+
+  const pintarSistema = () => {
+    const r = resumenHoy;
+    document.getElementById('ojSistemaCuerpo').innerHTML = `
+      <section><h4>Sesión</h4><div class="oj-rejilla">
+        ${miniDato('almohadilla', 'Peticiones', sesion.peticiones)}
+        ${miniDato('almohadilla', 'Acciones', sesion.acciones)}
+        ${miniDato('pulso', 'Latencia', sesion.latencia == null ? '—' : (sesion.latencia / 1000).toFixed(1), sesion.latencia == null ? '' : 's')}
+        ${miniDato('almohadilla', 'Mensajes', mensajes().length)}
+      </div></section>
+      ${r ? `
+      <section><h4>Hoy</h4><div class="oj-rejilla">
+        ${miniDato('check', 'Tareas pendientes', r.tareas)}
+        ${miniDato('rayo', 'Hábitos', r.habitos)}
+        ${miniDato('pulso', 'Pasos', r.pasos)}
+        ${miniDato('rayo', 'Kcal', r.kcal)}
+      </div></section>
+      <section><h4>Dinero este mes</h4>
+        <div class="oj-fila oj-fila--destacada"><span>Saldo</span><strong>${r.saldo}</strong></div>
+        <div class="oj-fila"><span>Ingresos</span><code>${r.ingresos}</code></div>
+        <div class="oj-fila"><span>Gastos</span><code>${r.gastos}</code></div>
+        ${r.presupuesto ? `<div class="oj-fila"><span>Presupuesto</span><code>${r.presupuesto}</code></div>` : ''}
+      </section>` : '<p class="oj-lista__vacia">Cargando tus datos…</p>'}`;
+  };
+
+  const ajustarAltura = () => {
+    caja.style.height = 'auto';
+    caja.style.height = `${Math.min(caja.scrollHeight, 200)}px`;
+    btnEnviar.disabled = !caja.value.trim() || ocupado;
+  };
+
+  const abrirChat = id => {
+    estadoChats.activo = id;
+    guardarChats(estadoChats);
+    if (innerWidth < 900) lateralAbierto = false;
+    pintarLayout(); pintarLista(); pintarChat(); pintarSistema();
+    caja.focus();
+  };
+
+  pintarLayout(); pintarLista(); pintarChat(); pintarSistema();
+
+  // El resumen del panel «Sistema» sale del mismo contexto que ve Jarvis.
+  const cargarResumen = async () => {
+    try {
+      const c = await contexto();
+      const tocan = c.habitos.filter(x => x.toca_hoy);
+      const kcal = c.salud.comidas_hoy.reduce((s, x) => s + (+x.kcal || 0), 0);
+      resumenHoy = {
+        nombre: c.nombre,
+        tareas: c.tareas.filter(t => t.fecha === c.hoy && !t.hecha).length,
+        habitos: `${tocan.filter(x => x.hecho_hoy).length}/${tocan.length}`,
+        pasos: c.salud.pasos_hoy == null ? '—' : numero(c.salud.pasos_hoy),
+        kcal: kcal ? numero(kcal) : '—',
+        saldo: euros((c.dinero.ingresos ?? 0) - (c.dinero.gastos ?? 0)),
+        ingresos: euros(c.dinero.ingresos ?? 0),
+        gastos: euros(c.dinero.gastos ?? 0),
+        presupuesto: c.dinero.presupuesto ? euros(c.dinero.presupuesto) : null,
+      };
+      pintarSistema();
+      if (!mensajes().length) pintarChat();
+    } catch {
+      // Sin datos el chat sigue funcionando; el panel lo dice en vez de quedarse cargando.
+      document.getElementById('ojSistemaCuerpo')?.querySelector('.oj-lista__vacia')?.replaceChildren('No he podido leer tus datos.');
+    }
+  };
+  cargarResumen();
+
   async function enviar(texto) {
     texto = texto.trim();
     if (!texto || ocupado) return;
     ocupado = true;
-    historial.push({ rol: 'yo', texto });
-    pintarChat();
+    if (!activo()) {
+      const id = nuevoId();
+      estadoChats.chats[id] = { id, titulo: tituloDe(texto), actualizado: Date.now(), mensajes: [] };
+      estadoChats.activo = id;
+    }
+    const conv = activo();
+    conv.mensajes.push({ rol: 'yo', texto });
+    conv.actualizado = Date.now();
+    pintarChat(true); pintarLista();
     caja.value = '';
     ajustarAltura();
-    estado.textContent = 'Pensando…';
-    orbe.classList.add('orbe--activo');
+    estado.textContent = '';
+    oj.classList.add('oj--pensando');
+    const t0 = performance.now();
     try {
-      const r = await store.ia({ tarea: 'jarvis', mensaje: texto, historial: historial.slice(-11, -1), contexto: await contexto() });
+      const r = await store.ia({ tarea: 'jarvis', mensaje: texto, historial: conv.mensajes.slice(-11, -1), contexto: await contexto() });
       const { hechos, ir } = await ejecutar(r.acciones);
-      historial.push({ rol: 'jarvis', texto: r.respuesta, hechos });
-      guardarHistorial(historial);
-      pintarChat();
+      sesion.peticiones++;
+      sesion.acciones += hechos.filter(h => !h.startsWith('No he podido')).length;
+      sesion.latencia = performance.now() - t0;
+      conv.mensajes.push({ rol: 'jarvis', texto: r.respuesta, hechos });
+      conv.actualizado = Date.now();
+      guardarChats(estadoChats);
+      pintarChat(); pintarLista(); pintarSistema();
       hablar(r.respuesta);
-      estado.textContent = hechos.length ? 'Hecho.' : 'A tu servicio.';
+      if (hechos.length) cargarResumen();
       if (ir) setTimeout(() => { location.hash = `#${ir}`; }, 1200);
     } catch (err) {
-      historial.pop();
+      conv.mensajes.pop();
+      if (!conv.mensajes.length) { delete estadoChats.chats[conv.id]; estadoChats.activo = null; }
       caja.value = texto;
-      pintarChat();
+      pintarChat(); pintarLista();
       estado.textContent = err.message;
     } finally {
       ocupado = false;
-      orbe.classList.remove('orbe--activo');
+      oj.classList.remove('oj--pensando');
+      ajustarAltura();
     }
   }
 
@@ -250,19 +463,57 @@ export async function vistaJarvis(q) {
   caja.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); enviar(caja.value); }
   });
-  document.getElementById('sugerencias').addEventListener('click', e => {
-    const s = e.target.closest('[data-sugerencia]')?.dataset.sugerencia;
-    if (s) enviar(s);
+
+  chat.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.sugerencia) return enviar(b.dataset.sugerencia);
+    const m = mensajes()[b.dataset.copiar ?? b.dataset.leer];
+    if (!m) return;
+    if (b.dataset.leer != null) return hablar(m.texto, true);
+    navigator.clipboard?.writeText(m.texto).then(() => {
+      b.innerHTML = ic('check', 14);
+      setTimeout(() => { b.innerHTML = ic('copiar', 14); }, 2000);
+    });
   });
+
+  lista.addEventListener('click', e => {
+    const borrar = e.target.closest('[data-borrar]')?.dataset.borrar;
+    if (borrar) {
+      if (!confirm('¿Borrar esta conversación?')) return;
+      delete estadoChats.chats[borrar];
+      if (estadoChats.activo === borrar) estadoChats.activo = null;
+      guardarChats(estadoChats);
+      pintarLista(); pintarChat(); pintarSistema();
+      return;
+    }
+    const abrir = e.target.closest('[data-abrir]')?.dataset.abrir;
+    if (abrir) abrirChat(abrir);
+  });
+
+  document.getElementById('ojBuscar').addEventListener('input', e => { filtro = e.target.value.trim().toLowerCase(); pintarLista(); });
+  document.getElementById('ojNuevo').addEventListener('click', () => abrirChat(null));
+  const alternarLateral = abierto => { lateralAbierto = abierto; pintarLayout(); };
+  document.getElementById('ojCerrarLateral').addEventListener('click', () => alternarLateral(false));
+  document.getElementById('ojAbrirLateral').addEventListener('click', () => alternarLateral(true));
+  document.getElementById('ojVelo').addEventListener('click', () => alternarLateral(false));
+  const alternarPanel = () => {
+    panelAbierto = !panelAbierto;
+    try { localStorage.setItem(`${CLAVE}.panel`, panelAbierto ? '1' : '0'); } catch { /* sin almacenamiento */ }
+    pintarLayout();
+  };
+  document.getElementById('ojPanel').addEventListener('click', alternarPanel);
+  document.getElementById('ojCerrarPanel').addEventListener('click', alternarPanel);
+  // ⌘/Ctrl + I abre y cierra el panel del sistema, como en OpenJarvis. Se quita al salir de Jarvis.
+  const atajo = e => {
+    if (!document.body.contains(oj)) return document.removeEventListener('keydown', atajo);
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); alternarPanel(); }
+  };
+  document.addEventListener('keydown', atajo);
+
   document.getElementById('voz').addEventListener('change', e => {
     try { localStorage.setItem(`${CLAVE}.voz`, e.target.checked ? '1' : '0'); } catch { /* sin almacenamiento */ }
     if (!e.target.checked && 'speechSynthesis' in window) speechSynthesis.cancel();
-  });
-  document.getElementById('borrar').addEventListener('click', () => {
-    if (!historial.length || !confirm('¿Borrar la conversación?')) return;
-    historial = [];
-    guardarHistorial(historial);
-    pintarChat();
   });
 
   // Micrófono: dictas y, al callarte, se envía solo.
@@ -279,8 +530,7 @@ export async function vistaJarvis(q) {
     rec.onend = () => {
       escuchando = false;
       micro.setAttribute('aria-pressed', 'false');
-      orbe.classList.remove('orbe--escucha');
-      if (estado.textContent === 'Te escucho…') estado.textContent = 'A tu servicio.';
+      if (estado.textContent === 'Te escucho…') estado.textContent = '';
       if (caja.value.trim()) enviar(caja.value);
     };
     rec.onerror = e => {
@@ -293,15 +543,15 @@ export async function vistaJarvis(q) {
       rec.start();
       escuchando = true;
       micro.setAttribute('aria-pressed', 'true');
-      orbe.classList.add('orbe--escucha');
       estado.textContent = 'Te escucho…';
     });
   }
 
-  // Viene de «Pídele algo a Jarvis» en Hoy.
+  // Viene de «Pídele algo a Jarvis» en Hoy: abre una conversación nueva.
   const pregunta = q.get('q');
   if (pregunta) {
     history.replaceState(null, '', '#/jarvis');
+    estadoChats.activo = null;
     enviar(pregunta);
   } else caja.focus();
 }

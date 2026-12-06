@@ -70,7 +70,9 @@ body {
 img { max-width: 100%; display: block; }
 a { color: var(--blue-link); text-decoration: none; }
 a:hover { text-decoration: underline; }
-h1, h2, h3 { margin: 0; letter-spacing: -.015em; line-height: 1.08; }
+h1, h2, h3 { margin: 0; letter-spacing: -.015em; line-height: 1.08; text-wrap: balance; }
+/* Toques sin el retraso del doble toque ni el fogonazo gris de iOS (el estado :active ya da respuesta). */
+a, button, label, summary, input, select, textarea { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 main:focus { outline: none; }
 
@@ -172,7 +174,7 @@ main:focus { outline: none; }
 .card__body { padding: 16px 18px 20px; display: grid; gap: 10px; }
 .card__titulo { font-size: 21px; font-weight: 600; line-height: 1.19; }
 
-.foto { width: 100%; object-fit: cover; background: var(--bg-alt); }
+.foto { width: 100%; height: auto; object-fit: cover; background: var(--bg-alt); }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
@@ -303,6 +305,7 @@ input:not([type=radio]):not([type=checkbox]):not([type=file]), textarea {
 textarea { resize: vertical; line-height: 1.5; }
 input:focus, textarea:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 20%, transparent); }
 .search { min-height: 44px !important; }
+.search--tengo { display: block; margin-top: 8px; }
 
 .foto-drop {
   display: grid; place-items: center; aspect-ratio: 16 / 9; cursor: pointer; overflow: hidden;
@@ -746,6 +749,7 @@ html, body { overflow-x: clip; }
 .movimientos { margin-top: 40px; }
 .movimientos h2 { font-size: 28px; font-weight: 700; margin-bottom: 12px; }
 .movimientos ul { list-style: none; margin: 0; padding: 0; }
+.fijos { list-style: none; margin: 0 0 14px; padding: 0; }
 .mov { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
 .mov__fecha {
   flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--bg-alt);

@@ -43,3 +43,34 @@ test('un JSON-LD roto no rompe la lectura', () => {
   assert.equal(p.receta, null);
   assert.equal(p.texto, 'Hola');
 });
+
+test('receta web en español: se saca entera sin IA', async () => {
+  const { recetaSinIA, analizarHtml: leer } = await import('../api/importar.js');
+  const html = `<html lang="es-ES"><script type="application/ld+json">{"@type":"Recipe","name":"Bizcocho de yogur",
+    "recipeCategory":"Postres","recipeYield":["8","8 raciones"],"totalTime":"PT1H5M",
+    "nutrition":{"calories":"310 kcal","proteinContent":"6 g"},
+    "recipeIngredient":["3 huevos","1 yogur natural","Harina"],
+    "recipeInstructions":[{"@type":"HowToSection","itemListElement":[{"@type":"HowToStep","text":"Bate los <b>huevos</b>"}]},"Hornea"]}</script></html>`;
+  const p = leer(html);
+  assert.equal(p.lang, 'es');
+  assert.deepEqual(p.web.pasos, ['Bate los huevos', 'Hornea']);
+  assert.equal(p.web.tiempo_min, 65);
+  assert.equal(p.web.raciones, 8);
+  const r = recetaSinIA(p.web, ['huevo', 'yogur', 'pollo']);
+  assert.equal(r.momento, 'merienda');
+  assert.equal(r.tipo, 'gocheo');
+  assert.deepEqual(r.etiquetas, ['yogur'], 'solo etiquetas que ya usas y que aparecen como palabra');
+  assert.equal(r.kcal, 310);
+  assert.equal(r.proteinas, 6);
+});
+
+test('el esquema de Gemini se traduce a JSON Schema para Groq', async () => {
+  const { aJsonSchema } = await import('../api/importar.js');
+  assert.deepEqual(aJsonSchema({
+    type: 'OBJECT', required: ['a'],
+    properties: { a: { type: 'STRING', enum: ['x', 'y'] }, b: { type: 'INTEGER', nullable: true }, c: { type: 'ARRAY', items: { type: 'STRING' } } },
+  }), {
+    type: 'object', required: ['a'], additionalProperties: false,
+    properties: { a: { type: 'string', enum: ['x', 'y'] }, b: { type: ['integer', 'null'] }, c: { type: 'array', items: { type: 'string' } } },
+  });
+});

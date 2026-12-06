@@ -100,3 +100,20 @@ export function juntarIngredientes(ingredientes) {
     .map(g => ({ clave: g.clave, texto: g.p ? formato(g.p, true) : g.texto, recetas: g.recetas }))
     .sort((a, b) => a.clave.localeCompare(b.clave, 'es'));
 }
+
+// «¿Qué hago con lo que tengo?»: ordena las recetas por cuántas cosas de las que tienes usan y,
+// a igualdad, por lo poco que te falta. Lo básico de la despensa (sal, aceite…) no cuenta como falta.
+// ponytail: «pollo» encuentra «pechuga de pollo», pero «huevo» no encuentra «yemas».
+const BASICOS = /\b(sal|aceite|agua|pimienta|azucar|vinagre|harina|oregano|perejil)\b/;
+const raiz = p => p.replace(/(es|s)$/, '');
+
+export function conLoQueTengo(recetas, texto) {
+  const tengo = [...new Set(texto.split(/,|\by\b|\n/).map(normalizar).filter(p => p.length > 1).map(raiz))];
+  if (!tengo.length) return [];
+  return recetas.map(r => {
+    const ings = r.ingredientes.map(normalizar);
+    const usa = tengo.filter(t => ings.some(i => i.includes(t)));
+    const faltan = ings.filter(i => !BASICOS.test(i) && !tengo.some(t => i.includes(t))).length;
+    return { ...r, usa: usa.length, faltan };
+  }).filter(r => r.usa).sort((a, b) => b.usa - a.usa || a.faltan - b.faltan);
+}

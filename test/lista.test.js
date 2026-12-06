@@ -75,3 +75,16 @@ test('la lista escala y redondea hacia arriba lo que se compra por unidades', ()
   ]);
   assert.deepEqual(lista.map(x => x.texto), ['2 huevos', '1 limón', '200 g de patatas']);
 });
+
+test('con lo que tengo: primero las que más usan y menos les falta', async () => {
+  const { conLoQueTengo } = await import('../js/lista.js');
+  const recetas = [
+    { id: 'a', ingredientes: ['2 pechugas de pollo', 'Arroz', 'Sal', 'Aceite'] },
+    { id: 'b', ingredientes: ['Pollo', 'Nata', 'Champiñones'] },
+    { id: 'c', ingredientes: ['Lentejas', 'Chorizo'] },
+  ];
+  const r = conLoQueTengo(recetas, 'pollo, arroz');
+  assert.deepEqual(r.map(x => [x.id, x.usa, x.faltan]), [['a', 2, 0], ['b', 1, 2]]);
+  assert.deepEqual(conLoQueTengo([{ id: 't', ingredientes: ['1 tomate maduro'] }], 'tomates').map(x => x.id), ['t'], 'plural: «tomates» encuentra «tomate»');
+  assert.deepEqual(conLoQueTengo(recetas, ''), []);
+});

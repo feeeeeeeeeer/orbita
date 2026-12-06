@@ -28,7 +28,11 @@ document.addEventListener('keydown', e => {
 
 /* ---------- contexto: lo que Jarvis sabe de ti ---------- */
 
-async function contexto() {
+// El recetario es lo que más pesa del contexto: solo va si se habla de comer (o del menú). Así cada
+// mensaje gasta menos de la cuota gratuita de la IA, que también cuenta palabras por minuto.
+const DE_COMIDA = /com[eií]|cen[ao]|desayun|merend|receta|men[uú]|plato|cocin|hambre|kcal|calor[ií]|dieta|planific/i;
+
+async function contexto(charla = '') {
   const h = hoy();
   const [tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas] = await Promise.all([
     store.filas('tareas'), store.filas('habitos'), store.filas('movimientos', 'fecha'), store.filas('dias', 'fecha'),
@@ -67,7 +71,9 @@ async function contexto() {
       perfil: perfil.altura ? { altura: perfil.altura, peso: perfil.peso, edad: perfil.edad, objetivo: perfil.objetivo, dias_gym: perfil.dias_gym } : null,
       rutina: perfil.rutina?.dias?.map(d => ({ nombre: d.nombre, ejercicios: d.ejercicios.map(x => `${x.nombre} ${x.series}×${x.reps}`) })) ?? null,
     },
-    recetas: recetas.slice(0, 300).map(r => ({ id: r.id, titulo: r.titulo, momento: r.momento, tipo: r.tipo, ultima_vez: ultimaVez.get(r.id) ?? null })),
+    ...(DE_COMIDA.test(charla) && {
+      recetas: recetas.slice(0, 300).map(r => ({ id: r.id, titulo: r.titulo, momento: r.momento, tipo: r.tipo, kcal: r.kcal ?? null, ultima_vez: ultimaVez.get(r.id) ?? null })),
+    }),
     menu_semana: comidas.filter(c => c.fecha >= lunes && c.fecha <= sumarDias(lunes, 6) && porId.has(c.receta_id))
       .map(c => ({ fecha: c.fecha, momento: c.momento, receta: porId.get(c.receta_id), hecha: c.hecha })),
   };
@@ -432,7 +438,9 @@ export async function vistaJarvis(q) {
     oj.classList.add('oj--pensando');
     const t0 = performance.now();
     try {
-      const r = await store.ia({ tarea: 'jarvis', mensaje: texto, historial: conv.mensajes.slice(-11, -1), contexto: await contexto() });
+      // Lo último de la charla decide si hace falta el recetario («¿qué ceno?» → «¿y mañana?»).
+      const charla = conv.mensajes.slice(-4).map(m => m.texto).join(' ');
+      const r = await store.ia({ tarea: 'jarvis', mensaje: texto, historial: conv.mensajes.slice(-11, -1), contexto: await contexto(charla) });
       const { hechos, ir } = await ejecutar(r.acciones);
       sesion.peticiones++;
       sesion.acciones += hechos.filter(h => !h.startsWith('No he podido')).length;

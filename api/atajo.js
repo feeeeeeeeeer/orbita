@@ -9,11 +9,12 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { importarReceta, mensajeError, canonica } from './importar.js';
 import { claveEnlace, primerEnlace } from '../js/enlaces.js';
 
-const NECESARIAS = ['ATAJO_TOKEN', 'ATAJO_USER_ID', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL', 'GEMINI_API_KEY'];
+const NECESARIAS = ['ATAJO_TOKEN', 'ATAJO_USER_ID', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'];
 
 export default async function handler(req, res) {
   const falta = NECESARIAS.find(k => !process.env[k]);
   if (falta) return res.status(500).json({ mensaje: `Falta ${falta} en las variables de entorno.` });
+  if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) return res.status(500).json({ mensaje: 'Falta GEMINI_API_KEY o GROQ_API_KEY en las variables de entorno.' });
   if (!tokenValido(req.headers.authorization)) return res.status(401).json({ mensaje: 'El token del atajo no es correcto.' });
 
   try {
@@ -81,6 +82,7 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
   const fila = {
     user_id: usuario, titulo: d.titulo, descripcion: d.descripcion ?? '', momento: d.momento, tipo: d.tipo,
     tiempo_min: d.tiempo_min || null, raciones: d.raciones || null, ingredientes: d.ingredientes, pasos: d.pasos,
+    kcal: d.kcal ?? null, proteinas: d.proteinas ?? null,
     etiquetas: [...new Set((d.etiquetas ?? []).map(e => e.trim().toLowerCase()).filter(Boolean))],
     video_url: d.video_url, autor_video: d.autor_video, fuente_texto: d.fuente_texto, video_archivo: ruta,
     foto_url: d.imagen ? await subirFoto(d.imagen, usuario) : '',

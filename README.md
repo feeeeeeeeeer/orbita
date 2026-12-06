@@ -7,7 +7,7 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 ## Panel de vida
 
 - **Hoy** (`#/`): saludo, «las 3 de hoy» (tareas marcadas con ★), agenda, hábitos del día, dinero del mes con presupuesto, pasos y calorías, lo que hay en la mesa según la semana de cocina, ánimo, sueño, peso y un diario.
-- **Dinero** (`#/dinero`): apuntas ingresos y gastos con categoría; ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
+- **Dinero** (`#/dinero`): apuntas ingresos y gastos con categoría, y los **fijos** (alquiler, nómina, suscripciones) se apuntan solos cada mes; ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
 - **Día** (`#/dia`): plan del día con horas, bandeja de «algún día», pendientes de días anteriores (un botón los pasa a hoy) y **hábitos agrupados en rutinas** (mañana, tarde, noche) con días de la semana, rachas, % de cumplimiento y un mapa de calor de 12 semanas.
 - **Salud** (`#/salud`): pasos con objetivo y gráfico de 14 días, sueño y peso; **comidas con calorías y proteína calculadas por la IA** (o apuntar con un toque lo planificado en la semana); entreno con ejercicios, series, reps y kilos.
 - **Mi rutina**: con tu altura, peso, edad, días de gimnasio, minutos, objetivo, nivel, material y lesiones calcula tus kcal y proteína (Mifflin-St Jeor) y la IA diseña una **rutina por días**. Desde «Entreno» la sigues ejercicio a ejercicio y ves lo que levantaste la última vez.
@@ -22,12 +22,15 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 - **Importar con IA** desde:
   - **TikTok**: desde 2026 TikTok no deja leer la descripción desde fuera, así que se importa **del vídeo**: en TikTok, *Compartir → Guardar vídeo* y elígelo en Órbita (o compártelo desde la galería en Android). Si pegas solo el enlace, Órbita te lo pide y lo guarda junto a la receta.
   - **YouTube**: Gemini ve el vídeo entero desde el enlace.
-  - **Webs de recetas**: lee la receta estructurada (schema.org) que llevan casi todas.
+  - **Webs de recetas**: lee la receta estructurada (schema.org) que llevan casi todas. Si la web está en español, la guarda **tal cual, sin gastar IA**, y te pide revisar el momento, el tipo y las etiquetas.
+  - **Una foto**: una captura, la página de un libro o una receta escrita a mano.
   - **Instagram**: lee la descripción del post cuando Instagram lo deja.
   - **Un vídeo subido** (hasta 50 MB): Gemini lo ve y lo escucha, y el vídeo **se queda guardado con la receta** por si el original desaparece.
 - **Sin duplicados**: si el enlace ya está guardado, avisa (también con enlaces cortos o con `?utm…`).
 - **Recetario**: ingredientes que se van tachando, pasos, el vídeo (el guardado o el original), raciones que recalculan las cantidades, **mis notas** y el **texto original** de la publicación.
 - **Por probar / Probadas**: una receta pasa a probada cuando la marcas como hecha. Hay una estantería «Por probar» en el inicio y un filtro en Recetas.
+- **Calorías y proteína por ración**: las estima la IA al importar (o las trae la web). Apuntar una comida planificada en Salud ya no gasta IA.
+- **Con lo que tengo**: en Recetas, escribe lo que hay en la nevera («pollo, arroz, tomate») y salen primero las recetas que más lo usan, con lo que te falta.
 - **Etiquetas** (pollo, airfryer, táper…): la IA las propone reutilizando las que ya uso. Se filtran con un toque y el buscador encuentra por nombre, ingrediente, etiqueta o `@autor`.
 - **Modo cocina**: la pantalla no se apaga, la letra se hace grande y cada paso se tacha al tocarlo.
 - **Semana**: planificas desayuno, comida, merienda y cena; marcas lo que has cocinado; *Rellenar huecos* propone comidas y cenas empezando por lo que hace más tiempo que no haces.
@@ -42,7 +45,7 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 |---|---|---|
 | Frontend | HTML, CSS y JavaScript nativos (módulos ES) | Sin frameworks ni build: se entiende todo el código |
 | Datos, cuenta, fotos y vídeos | [Supabase](https://supabase.com) (Postgres + Auth + Storage) | Capa gratuita, se usa desde el navegador y la seguridad va en la base de datos (RLS) |
-| IA | [Gemini API](https://aistudio.google.com) (modelo Flash) | Capa gratuita, entiende texto, imágenes y vídeo, y devuelve JSON con esquema |
+| IA | [Gemini API](https://aistudio.google.com) (Flash y Flash-Lite) y, de reserva, [Groq](https://console.groq.com) | Capas gratuitas. Gemini entiende vídeo e imágenes; Groq toma el relevo en lo que es solo texto si Gemini se queda sin cuota |
 | Servidor | Funciones serverless en [Vercel](https://vercel.com) (`api/`) | La clave de la IA no puede estar en el navegador |
 
 ## Cómo funciona la importación
@@ -53,7 +56,7 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
    - YouTube: endpoint oficial **oEmbed** (título, autor, miniatura). TikTok: también se consulta, pero hoy solo devuelve el reproductor; el autor sale del propio enlace.
    - Webs e Instagram: etiquetas **Open Graph** y la receta **schema.org (JSON-LD)**. Si la web no la tiene, coge el texto visible de la página.
    - Vídeo subido: lo descarga del bucket con mi sesión y lo pasa a la **API de archivos de Gemini**. Al terminar lo borra de Gemini.
-4. Se lo envía todo a Gemini con un esquema JSON fijo (título, momento, sana/gocheo, etiquetas, ingredientes, pasos…). Si Gemini está saturado, reintenta y cambia a un modelo más ligero.
+4. Se lo envía todo a Gemini con un esquema JSON fijo (título, momento, sana/gocheo, etiquetas, ingredientes, pasos, kcal…). Si un modelo está saturado o sin cuota, prueba el otro; si Gemini falla del todo y no hay vídeo ni foto, lo pide a Groq. Una web en español con receta estructurada se salta este paso.
 5. El formulario se rellena solo, reviso y guardo. Con la receta se guardan también el texto original y el vídeo subido.
 
 **Limitaciones:** no descargo vídeos de TikTok ni de Instagram ni leo sus páginas saltándome sus bloqueos: va contra sus condiciones y es frágil. Por eso el camino para ellos es subir el vídeo guardado en el móvil. A los enlaces de TikTok e Instagram se les quitan los parámetros de seguimiento (`?_r=…`, `?igsh=…`).
@@ -89,7 +92,7 @@ dev.js                Servidor local sin dependencias (npm run dev)
 ### 1. Supabase
 
 1. Crea un proyecto en https://supabase.com (plan gratuito).
-2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas` y `perfil`).
+2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas`, `perfil` y `recurrentes`).
 3. **Authentication → Users → Add user**: crea tu usuario con correo y contraseña (si ya lo tienes, sáltatelo).
 4. **Authentication → Sign In / Providers**: desactiva **Allow new users to sign up**. Así nadie más puede crearse una cuenta.
 5. **Project Settings → API**: copia *Project URL* y *anon public key* en `js/config.js` y en `.env`.
@@ -100,8 +103,8 @@ La clave *anon* es pública por diseño. Lo que protege los datos son las polít
 
 Necesitas Node 20.12 o superior (`node -v`).
 
-1. Crea una clave gratis de Gemini en https://aistudio.google.com/apikey
-2. Copia `.env.example` como `.env` y rellena `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `ALLOWED_EMAILS` (tu correo).
+1. Crea una clave gratis de Gemini en https://aistudio.google.com/apikey y otra de Groq en https://console.groq.com/keys (la de Groq es la reserva cuando Gemini se queda sin cuota; con una de las dos ya funciona).
+2. Copia `.env.example` como `.env` y rellena `GEMINI_API_KEY`, `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `ALLOWED_EMAILS` (tu correo).
 
 ```bash
 npm run dev     # http://localhost:3000

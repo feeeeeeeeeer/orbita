@@ -1,9 +1,8 @@
 // Cálculos del panel de vida, sin red ni DOM (así se prueban con node --test).
 // Fechas siempre 'AAAA-MM-DD' en hora local; meses 'AAAA-MM'.
 
-const aFecha = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
-const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const sumarDias = (s, n) => { const d = aFecha(s); d.setDate(d.getDate() + n); return iso(d); };
+import { aFecha, sumarDias } from './util.js';
+
 export const mesDe = fecha => fecha.slice(0, 7);
 export function sumarMeses(mes, n) {
   const [a, m] = mes.split('-').map(Number);
@@ -155,3 +154,24 @@ export function limpiarAccion(a, hoy) {
   }
   return null;
 }
+
+// Gastos e ingresos fijos: qué movimientos faltan por apuntar hasta hoy. Cada fijo guarda en
+// "ultimo" el último mes ya apuntado; se apuntan los meses siguientes cuyo día ya ha llegado.
+// Si el día no existe ese mes (31 en abril), va el último día del mes.
+export function recurrentesPendientes(recurrentes, hoy) {
+  const mesHoy = mesDe(hoy);
+  const fuera = [];
+  for (const r of recurrentes) {
+    for (let mes = sumarMeses(r.ultimo, 1), i = 0; mes <= mesHoy && i < 24; mes = sumarMeses(mes, 1), i++) {
+      const [a, m] = mes.split('-').map(Number);
+      const dia = Math.min(r.dia, new Date(a, m, 0).getDate());
+      const fecha = `${mes}-${String(dia).padStart(2, '0')}`;
+      if (fecha > hoy) break;
+      fuera.push({ recurrente: r, mes, fecha });
+    }
+  }
+  return fuera;
+}
+
+// Al crear un fijo: si su día de este mes ya ha pasado, se da por apuntado (lo habrás metido a mano).
+export const ultimoAlCrear = (dia, hoy) => (dia <= +hoy.slice(8) ? mesDe(hoy) : sumarMeses(mesDe(hoy), -1));

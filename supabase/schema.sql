@@ -24,7 +24,9 @@ alter table public.recetas
   add column if not exists etiquetas     jsonb not null default '[]', -- ["pollo", "airfryer"]
   add column if not exists notas         text  not null default '',   -- mis notas al cocinarla
   add column if not exists fuente_texto  text  not null default '',   -- descripción original del vídeo o la web
-  add column if not exists video_archivo text  not null default '';   -- ruta del vídeo subido en el bucket "videos"
+  add column if not exists video_archivo text  not null default '',   -- ruta del vídeo subido en el bucket "videos"
+  add column if not exists kcal          int check (kcal >= 0),       -- por ración, estimadas por la IA o de la web
+  add column if not exists proteinas     int check (proteinas >= 0);  -- gramos por ración
 create index if not exists recetas_usuario on public.recetas (user_id, creado desc);
 
 -- ---------- Calendario: comidas planificadas o ya hechas ----------
@@ -191,11 +193,24 @@ create table if not exists public.perfil (
   rutina         jsonb                                     -- la última rutina generada
 );
 
+-- Gastos e ingresos fijos (alquiler, nómina, suscripciones): se apuntan solos cada mes el día que toca.
+create table if not exists public.recurrentes (
+  id        uuid primary key default gen_random_uuid(),
+  user_id   uuid not null default auth.uid() references auth.users on delete cascade,
+  tipo      text not null check (tipo in ('ingreso', 'gasto')),
+  importe   numeric(12, 2) not null check (importe > 0),
+  categoria text not null default 'otros',
+  concepto  text not null default '',
+  dia       int  not null check (dia between 1 and 31), -- en meses más cortos, el último día
+  ultimo    text not null,                              -- 'AAAA-MM': último mes ya apuntado
+  creado    timestamptz not null default now()
+);
+
 -- ---------- Seguridad: cada fila solo es visible y editable por su dueño ----------
 do $$
 declare t text;
 begin
-  foreach t in array array['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'perfil'] loop
+  foreach t in array array['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'perfil', 'recurrentes'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "cada uno lo suyo" on public.%I', t);
     execute format('create policy "cada uno lo suyo" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);

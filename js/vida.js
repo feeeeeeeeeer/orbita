@@ -7,6 +7,7 @@ import {
 } from './util.js';
 import {
   mesDe, sumarMeses, diaSemanaIdx, resumenMeses, gastosPorCategoria, tocaHabito, racha, cumplimiento, necesidades, OBJETIVOS,
+  recurrentesPendientes, ultimoAlCrear,
 } from './calculos.js';
 
 const $app = document.getElementById('app');
@@ -21,6 +22,24 @@ function pintar(html) {
 const seguro = fn => async e => {
   try { await fn(e); } catch (err) { console.error(err); toast(`No se ha podido guardar: ${err.message}`); }
 };
+
+// Apunta los gastos e ingresos fijos que han tocado desde la última vez y devuelve la lista de fijos.
+// Sin red, o sin la tabla creada aún (supabase/schema.sql), no molesta: lo intenta la próxima vez.
+async function aplicarFijos() {
+  try {
+    const fijos = await store.filas('recurrentes');
+    for (const { recurrente: r, mes, fecha } of recurrentesPendientes(fijos, hoy())) {
+      // ponytail: dos dispositivos abriendo Dinero a la vez podrían apuntarlo dos veces; bloquear en la base de datos si pasa.
+      await store.guardarFila('movimientos', { tipo: r.tipo, importe: +r.importe, fecha, categoria: r.categoria, concepto: r.concepto });
+      r.ultimo = mes;
+      await store.guardarFila('recurrentes', { ...r });
+    }
+    return fijos;
+  } catch (err) {
+    console.warn('Fijos sin aplicar:', err.message);
+    return [];
+  }
+}
 
 const sum = (xs, k) => xs.reduce((s, x) => s + (Number(x[k]) || 0), 0);
 const plural = (n, uno, varios) => `${numero(n)} ${n === 1 ? uno : varios}`;
@@ -174,6 +193,7 @@ const ANIMOS = ['Fatal', 'Regular', 'Normal', 'Bien', 'Genial'];
 
 export async function vistaHoy() {
   const h = hoy();
+  await aplicarFijos();
   const [perfil, tareas, habitos, dias, movs, ingestas, entrenos, plan, recetas] = await Promise.all([
     store.getPerfil(), store.filas('tareas'), store.filas('habitos'), store.filas('dias', 'fecha'), store.filas('movimientos', 'fecha'),
     store.filas('ingestas'), store.filas('entrenos'), store.comidas(h, h), store.list(),
@@ -310,6 +330,7 @@ const mesCorto = mes => aFecha(`${mes}-01`).toLocaleDateString('es-ES', { month:
 export async function vistaDinero(q) {
   const h = hoy();
   const mes = /^\d{4}-\d{2}$/.test(q.get('m') ?? '') ? q.get('m') : mesDe(h);
+  const fijos = await aplicarFijos();
   const [movs, perfil] = await Promise.all([store.filas('movimientos', 'fecha'), store.getPerfil()]);
   const meses = resumenMeses(movs, mes, 6);
   const r = meses.at(-1);
@@ -369,6 +390,31 @@ export async function vistaDinero(q) {
           <button class="btn btn--secondary" type="submit">Guardar</button>
         </div>
       </form>
+
+      <form class="bloque" id="fFijo">
+        <h2>Fijos del mes</h2>
+        <p class="bloque__sub">Alquiler, nómina, suscripciones… Se apuntan solos el día que toca.</p>
+        ${fijos.length ? `<ul class="fijos">${fijos.map(f => `
+          <li class="mov">
+            <span class="mov__fecha">${f.dia}</span>
+            <span class="mov__texto"><strong>${esc(f.concepto || cap(f.categoria))}</strong><small>${esc(cap(f.categoria))}, el día ${f.dia}</small></span>
+            <span class="mov__importe ${f.tipo === 'ingreso' ? 'cifra--pos' : ''}">${f.tipo === 'ingreso' ? '+' : '−'}${euros(f.importe)}</span>
+            <button type="button" class="icono-btn" data-borrar-fijo="${esc(f.id)}" aria-label="Quitar ${esc(f.concepto || f.categoria)}">×</button>
+          </li>`).join('')}</ul>` : ''}
+        <div class="segmented" role="radiogroup" aria-label="Tipo de fijo">
+          <label><input type="radio" name="tipo" value="gasto" checked><span>Gasto</span></label>
+          <label><input type="radio" name="tipo" value="ingreso"><span>Ingreso</span></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Concepto</span><input name="concepto" required placeholder="Alquiler" autocomplete="off"></label>
+          <label class="field"><span>Importe (€)</span><input name="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="0,00"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Categoría</span><input name="categoria" list="categorias" required placeholder="casa" autocapitalize="none" autocomplete="off"></label>
+          <label class="field"><span>Día del mes</span><input name="dia" type="number" min="1" max="31" inputmode="numeric" required placeholder="1"></label>
+        </div>
+        <button class="btn btn--secondary" type="submit">Añadir fijo</button>
+      </form>
     </section>
 
     <section class="wrap graficos">
@@ -415,7 +461,24 @@ export async function vistaDinero(q) {
     toast('Presupuesto guardado');
     vistaDinero(q);
   }));
+  raiz.querySelector('#fFijo').addEventListener('submit', seguro(async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    const dia = Math.min(31, Math.max(1, Math.round(+d.dia)));
+    await store.guardarFila('recurrentes', {
+      tipo: d.tipo, importe: Math.round(+d.importe * 100) / 100, dia, ultimo: ultimoAlCrear(dia, h),
+      categoria: d.categoria.trim().toLowerCase() || 'otros', concepto: d.concepto.trim(),
+    });
+    toast(dia <= +h.slice(8) ? 'Fijo guardado: se apunta solo desde el mes que viene' : `Fijo guardado: se apunta solo el día ${dia}`);
+    vistaDinero(q);
+  }));
   raiz.addEventListener('click', seguro(async e => {
+    const fijo = e.target.closest('[data-borrar-fijo]')?.dataset.borrarFijo;
+    if (fijo) {
+      if (!confirm('¿Quitar este fijo? Lo ya apuntado se queda.')) return;
+      await store.borrarFila('recurrentes', fijo);
+      return vistaDinero(q);
+    }
     const id = e.target.closest('[data-borrar-mov]')?.dataset.borrarMov;
     if (!id || !confirm('¿Borrar este movimiento?')) return;
     await store.borrarFila('movimientos', id);
@@ -816,7 +879,9 @@ export async function vistaSalud(q) {
       b.disabled = true;
       b.textContent = 'Calculando…';
       try {
-        const est = await estimar(`Una ración de «${r.titulo}». Ingredientes${r.raciones ? ` para ${r.raciones} raciones` : ''}: ${r.ingredientes.join('; ')}`);
+        // Si la receta ya trae sus calorías por ración, no se gasta IA.
+        const est = r.kcal != null ? { kcal: r.kcal, proteinas: r.proteinas }
+          : await estimar(`Una ración de «${r.titulo}». Ingredientes${r.raciones ? ` para ${r.raciones} raciones` : ''}: ${r.ingredientes.join('; ')}`);
         await store.guardarFila('ingestas', { fecha, momento: d.momento, texto: r.titulo, kcal: est.kcal, proteinas: est.proteinas, receta_id: r.id });
         toast(`Apuntado: ${numero(est.kcal)} kcal`);
         repintar();

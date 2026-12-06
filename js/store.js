@@ -123,7 +123,7 @@ export async function saveLista(cambios) {
 // Mismo patrón que el calendario: cada tabla se lee entera y se filtra aquí, con copia sin conexión.
 // ponytail: unos miles de filas al año por tabla; filtrar por fecha en Supabase si algún día pesa.
 
-export const VIDA = ['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas'];
+export const VIDA = ['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'recurrentes'];
 
 export const filas = (tabla, orden = 'creado') =>
   leer(sb.from(tabla).select('*').order(orden), tabla, () => copia(tabla));
@@ -201,7 +201,7 @@ async function api(ruta, datos, sinServidor) {
   return body;
 }
 
-// { url?, texto?, video? (ruta en el bucket de vídeos), etiquetas? } → receta
+// { url?, texto?, video? (ruta en el bucket de vídeos), foto? (data URL), etiquetas? } → receta
 export const importar = datos =>
   api('api/importar', datos, 'La importación no está disponible. Arranca el proyecto con "npm run dev".');
 
@@ -247,3 +247,9 @@ export async function resizeImage(src, max = 1400) {
 }
 
 export const dataURLToBlob = async u => (await fetch(u)).blob();
+export const blobToDataURL = blob => new Promise((ok, mal) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => mal(r.error);
+  r.readAsDataURL(blob);
+});

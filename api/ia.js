@@ -4,7 +4,7 @@
 //   tarea 'kcal':   { texto }                                            → { kcal, proteinas, descripcion }
 // Las acciones de Jarvis las ejecuta el navegador con la sesión del usuario, después de validarlas
 // (js/calculos.js → limpiarAccion). Aquí no se escribe nada en la base de datos.
-import { pedirGemini, autorizado } from './importar.js';
+import { pedirIA, autorizado, faltaConfig } from './importar.js';
 
 const N = { type: 'NUMBER', nullable: true };
 const I = { type: 'INTEGER', nullable: true };
@@ -119,9 +119,8 @@ const recorta = (v, n) => JSON.stringify(v ?? {}).slice(0, n);
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Usa POST.' });
-  for (const k of ['GEMINI_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY']) {
-    if (!process.env[k]) return res.status(500).json({ error: `Falta ${k} en las variables de entorno.` });
-  }
+  const falta = faltaConfig();
+  if (falta) return res.status(500).json({ error: falta });
   if (!(await autorizado(req))) return res.status(401).json({ error: 'Esta cuenta no puede usar la IA.' });
 
   try {
@@ -131,7 +130,7 @@ export default async function handler(req, res) {
       if (!mensaje) return res.status(400).json({ error: 'Escribe algo.' });
       const historial = (Array.isArray(d.historial) ? d.historial : []).slice(-10)
         .map(m => `${m.rol === 'jarvis' ? 'JARVIS' : 'USUARIO'}: ${String(m.texto ?? '').slice(0, 1000)}`).join('\n');
-      return res.status(200).json(await pedirGemini([
+      return res.status(200).json(await pedirIA([
         { text: PROMPT_JARVIS },
         { text: `CONTEXTO:\n${recorta(d.contexto, 60000)}` },
         ...(historial ? [{ text: `CONVERSACIÓN ANTERIOR:\n${historial}` }] : []),
@@ -139,7 +138,7 @@ export default async function handler(req, res) {
       ], SCHEMA_JARVIS, 0.4));
     }
     if (d.tarea === 'rutina') {
-      return res.status(200).json(await pedirGemini([
+      return res.status(200).json(await pedirIA([
         { text: PROMPT_RUTINA },
         { text: `PERFIL:\n${recorta(d.perfil, 3000)}\n\nNECESIDADES:\n${recorta(d.necesidades, 500)}` },
       ], SCHEMA_RUTINA, 0.5));
@@ -147,7 +146,7 @@ export default async function handler(req, res) {
     if (d.tarea === 'kcal') {
       const texto = String(d.texto ?? '').slice(0, 4000).trim();
       if (!texto) return res.status(400).json({ error: 'Escribe lo que has comido.' });
-      return res.status(200).json(await pedirGemini([{ text: PROMPT_KCAL }, { text: texto }], SCHEMA_KCAL, 0.1));
+      return res.status(200).json(await pedirIA([{ text: PROMPT_KCAL }, { text: texto }], SCHEMA_KCAL, 0.1));
     }
     res.status(400).json({ error: 'Tarea desconocida.' });
   } catch (err) {

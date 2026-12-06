@@ -1,8 +1,8 @@
 import * as store from './store.js';
 import { MOMENTOS, TIPOS } from './store.js';
-import { juntarIngredientes, escalar } from './lista.js';
+import { juntarIngredientes, escalar, conLoQueTengo } from './lista.js';
 import { videoEmbed, claveEnlace, primerEnlace } from './enlaces.js';
-import { esc, cap, normalizarTexto, toast, momentoAhora, aFecha, hoy, sumarDias, lunesDe, fechaCorta, diaSemana } from './util.js';
+import { esc, cap, normalizarTexto, toast, momentoAhora, aFecha, hoy, sumarDias, lunesDe, fechaCorta, diaSemana, numero } from './util.js';
 import * as vida from './vida.js';
 import * as jarvis from './jarvis.js';
 
@@ -66,12 +66,17 @@ function descargar(nombre, datos) {
 /* ---------- componentes ---------- */
 
 // Las fotos solo aparecen si el usuario ha elegido una; sin foto no se reserva hueco.
-const foto = (r, cls = '') => r.foto_url ? `<img class="foto ${cls}" src="${esc(r.foto_url)}" alt="" loading="lazy">` : '';
+// width/height solo dan la proporción para reservar el hueco antes de que cargue; el tamaño lo pone el CSS.
+const foto = (r, cls = '') => r.foto_url ? `<img class="foto ${cls}" src="${esc(r.foto_url)}" alt="" loading="lazy" width="800" height="600">` : '';
+// Solo enlaces web: un «javascript:…» pegado en el formulario no debe acabar en un href.
+const enlaceWeb = u => (/^https?:\/\//i.test(u ?? '') ? u : '');
 
 function chips(r) {
   return `<span class="chip chip--${r.tipo}">${ETIQUETA_TIPO[r.tipo]}</span>
     <span class="chip">${cap(r.momento)}</span>
     ${r.tiempo_min ? `<span class="chip">${r.tiempo_min} min</span>` : ''}
+    ${r.kcal ? `<span class="chip">${numero(r.kcal)} kcal</span>` : ''}
+    ${r.faltan != null ? `<span class="chip chip--probar">${r.faltan ? `Te ${r.faltan === 1 ? 'falta 1 cosa' : `faltan ${r.faltan} cosas`}` : 'Lo tienes todo'}</span>` : ''}
     ${videoEmbed(r.video_url) || r.video_archivo ? `<span class="chip chip--video">Vídeo</span>` : ''}
     ${r.probada === false ? `<span class="chip chip--probar">Por probar</span>` : ''}`;
 }
@@ -109,6 +114,7 @@ async function vistaInicio() {
       <div class="hero__ctas">
         <a class="btn btn--primary" href="#/nueva">Añadir receta</a>
         <a class="link-more" href="#/explorar">Ver mis recetas</a>
+        <a class="link-more" href="#/explorar?foco=tengo">Qué cocino con lo que tengo</a>
       </div>
     </section>
 
@@ -143,7 +149,7 @@ async function vistaInicio() {
 
 async function vistaExplorar(q) {
   const recetas = await recetasConEstado();
-  let m = q.get('m') || '', t = q.get('t') || '', s = q.get('s') || '', e = q.get('e') || '', texto = q.get('q') || '';
+  let m = q.get('m') || '', t = q.get('t') || '', s = q.get('s') || '', e = q.get('e') || '', texto = q.get('q') || '', tengo = q.get('tengo') || '';
   const etiquetas = [...new Set(recetas.flatMap(r => r.etiquetas ?? []))].sort((a, b) => a.localeCompare(b, 'es'));
   const NOMBRE_FILTRO = { m: 'Momento del día', t: 'Tipo', s: 'Estado' };
 
@@ -156,7 +162,8 @@ async function vistaExplorar(q) {
   $app.innerHTML = `
     <section class="page-head wrap">
       <h1>Recetas</h1>
-      <input class="search" type="search" placeholder="Nombre, ingrediente, etiqueta o @autor" value="${esc(texto)}" aria-label="Buscar">
+      <input class="search" type="search" placeholder="Nombre, ingrediente, etiqueta o @autor…" value="${esc(texto)}" aria-label="Buscar" autocomplete="off">
+      <input class="search search--tengo" type="search" placeholder="¿Qué tienes? pollo, arroz, tomate…" value="${esc(tengo)}" aria-label="Lo que tienes en casa" autocomplete="off">
       <div class="filters">
         ${seg('m', m, [['', 'Todo'], ...MOMENTOS.map(x => [x, cap(x)])])}
         ${seg('t', t, [['', 'Todas'], ['sana', 'Sanas'], ['gocheo', 'Gocheo']])}
@@ -175,18 +182,22 @@ async function vistaExplorar(q) {
 
   const pintar = () => {
     const needle = normalizarTexto(texto);
-    const res = recetas.filter(r =>
+    const base = tengo.trim() ? conLoQueTengo(recetas, tengo) : recetas;
+    const res = base.filter(r =>
       (!m || r.momento === m) && (!t || r.tipo === t) && (!s || (s === 'probada') === r.probada) &&
       (!e || r.etiquetas?.includes(e)) &&
       (!needle || normalizarTexto([r.titulo, r.descripcion, r.autor_video, ...r.ingredientes, ...(r.etiquetas ?? [])].join(' ')).includes(needle)));
     document.getElementById('grid').innerHTML = res.length
       ? res.map(tarjeta).join('')
-      : `<p class="grid__empty">No hay recetas con estos filtros.</p>`;
-    const p = new URLSearchParams(Object.entries({ m, t, s, e, q: texto }).filter(([, v]) => v));
+      : `<p class="grid__empty">${tengo.trim() ? 'Ninguna receta usa lo que tienes. Prueba con otros ingredientes.' : 'No hay recetas con estos filtros.'}</p>`;
+    const p = new URLSearchParams(Object.entries({ m, t, s, e, q: texto, tengo }).filter(([, v]) => v));
     history.replaceState(null, '', `#/explorar${p.size ? '?' + p : ''}`);
   };
 
   $app.querySelector('.search').addEventListener('input', ev => { texto = ev.target.value; pintar(); });
+  const campoTengo = $app.querySelector('.search--tengo');
+  campoTengo.addEventListener('input', ev => { tengo = ev.target.value; pintar(); });
+  if (q.get('foco') === 'tengo') campoTengo.focus();
   $app.querySelectorAll('.segmented input').forEach(i => i.addEventListener('change', ev => {
     ({ m: () => (m = ev.target.value), t: () => (t = ev.target.value), s: () => (s = ev.target.value) })[ev.target.name]();
     pintar();
@@ -230,7 +241,8 @@ async function vistaReceta(id) {
         ${r.descripcion ? `<p class="receta__desc">${esc(r.descripcion)}</p>` : ''}
         <p class="receta__meta">
           ${r.raciones ? `${r.raciones} ${r.raciones === 1 ? 'ración' : 'raciones'}` : ''}
-          ${r.video_url ? `<a class="link-more" href="${esc(r.video_url)}" target="_blank" rel="noopener">Ver en ${v?.red ?? cap(redDe(r.video_url))}${r.autor_video ? ` (${esc(r.autor_video)})` : ''}</a>` : ''}
+          ${r.kcal ? `${numero(r.kcal)} kcal${r.proteinas ? ` y ${r.proteinas} g de proteína` : ''} por ración` : ''}
+          ${enlaceWeb(r.video_url) ? `<a class="link-more" href="${esc(r.video_url)}" target="_blank" rel="noopener">Ver en ${v?.red ?? cap(redDe(r.video_url))}${r.autor_video ? ` (${esc(r.autor_video)})` : ''}</a>` : ''}
         </p>
         <p class="receta__historial">${hechas.length
           ? `La has hecho ${hechas.length === 1 ? 'una vez' : `${hechas.length} veces`}, la última el ${fechaCorta(hechas.at(-1))}.`
@@ -374,8 +386,10 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
         <input type="url" name="url" placeholder="https://www.tiktok.com/@usuario/video/…" aria-label="Enlace del vídeo o la web">
         <button class="btn btn--primary" type="submit">Importar</button>
         <details>
-          <summary>¿La receta solo se dice hablando en el vídeo?</summary>
+          <summary>¿Está en un vídeo, una foto o un texto?</summary>
           <div class="importar__extra">
+            <label class="field"><span>Sube una foto <small>una captura, la página de un libro, la receta escrita a mano…</small></span>
+              <input type="file" name="foto" accept="image/*"></label>
             <label class="field"><span>Sube el vídeo <small>hasta 50 MB; la IA lo ve y lo escucha, y se guarda con la receta</small></span>
               <input type="file" name="video" accept="video/*"></label>
             <label class="field"><span>O pega el texto <small>lo que dice el vídeo, un comentario, tus notas…</small></span>
@@ -389,7 +403,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
     <form id="fReceta" class="form wrap wrap--narrow" novalidate>
       <div class="form__foto">
         <label class="foto-drop" for="inFoto">
-          <span id="fotoPrev">${x.foto_url ? `<img src="${esc(x.foto_url)}" alt="">` : 'Añadir foto'}</span>
+          <span id="fotoPrev">${x.foto_url ? `<img src="${esc(x.foto_url)}" alt="" width="800" height="600">` : 'Añadir foto'}</span>
         </label>
         <input id="inFoto" type="file" accept="image/*" hidden>
         <div class="form__foto-acciones">
@@ -409,6 +423,10 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       <div class="field-row">
         <label class="field"><span>Minutos</span><input name="tiempo_min" type="number" min="1" inputmode="numeric" value="${esc(x.tiempo_min)}"></label>
         <label class="field"><span>Raciones</span><input name="raciones" type="number" min="1" inputmode="numeric" value="${esc(x.raciones)}"></label>
+      </div>
+      <div class="field-row">
+        <label class="field"><span>Kcal <small>por ración</small></span><input name="kcal" type="number" min="0" inputmode="numeric" value="${esc(x.kcal)}"></label>
+        <label class="field"><span>Proteína <small>g por ración</small></span><input name="proteinas" type="number" min="0" inputmode="numeric" value="${esc(x.proteinas)}"></label>
       </div>
 
       <label class="field"><span>Etiquetas <small>separadas por comas</small></span>
@@ -435,12 +453,12 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
   const quitar = document.getElementById('quitarFoto');
   const ponerFoto = blob => {
     fotoNueva = blob; fotoUrl = null;
-    prev.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="">`;
+    prev.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="" width="800" height="600">`;
     quitar.hidden = false;
   };
   const ponerUrl = u => {
     fotoUrl = u; fotoNueva = null;
-    prev.innerHTML = u ? `<img src="${esc(u)}" alt="">` : 'Añadir foto';
+    prev.innerHTML = u ? `<img src="${esc(u)}" alt="" width="800" height="600">` : 'Añadir foto';
     quitar.hidden = !u;
   };
   quitar.addEventListener('click', () => ponerUrl(''));
@@ -455,7 +473,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
   const sugerirFoto = (src, usar) => {
     web.hidden = false;
     web.innerHTML = `<p>La receta trae una imagen. Tócala si quieres usarla como foto.</p>
-      <div class="fotos-web__grid"><button type="button" id="usarSugerida" aria-label="Usar esta imagen"><img src="${esc(src)}" alt=""></button></div>`;
+      <div class="fotos-web__grid"><button type="button" id="usarSugerida" aria-label="Usar esta imagen"><img src="${esc(src)}" alt="" width="800" height="600"></button></div>`;
     document.getElementById('usarSugerida').addEventListener('click', () => { usar(); web.hidden = true; });
   };
 
@@ -464,10 +482,10 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
   document.getElementById('fImportar')?.addEventListener('submit', async e => {
     e.preventDefault();
     const fi = e.target, btn = fi.querySelector('button'), estado = document.getElementById('estadoImport');
-    const url = fi.url.value.trim(), texto = fi.texto.value.trim(), archivo = fi.video.files[0];
+    const url = fi.url.value.trim(), texto = fi.texto.value.trim(), archivo = fi.video.files[0], imagenSubida = fi.foto.files[0];
     estado.className = 'importar__estado';
-    if (!url && !texto && !archivo) {
-      estado.textContent = 'Pega un enlace, sube un vídeo o escribe el texto de la receta.';
+    if (!url && !texto && !archivo && !imagenSubida) {
+      estado.textContent = 'Pega un enlace, sube un vídeo o una foto, o escribe el texto de la receta.';
       return estado.classList.add('importar__estado--error');
     }
     if (archivo?.size > 50e6) {
@@ -487,11 +505,15 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       // Limpiar huérfanos si algún día el espacio aprieta (1 GB gratis).
       video = archivo ? await store.subirVideo(archivo) : '';
       if (archivo) estado.textContent = 'Viendo el vídeo… puede tardar hasta un minuto.';
-      const d = await store.importar({ url, texto, video, etiquetas: usadas });
+      // La foto va reducida (1400 px, JPEG): así cabe de sobra en el límite de 4,5 MB de Vercel.
+      const fotoReducida = imagenSubida ? await store.resizeImage(imagenSubida) : null;
+      const foto = fotoReducida ? await store.blobToDataURL(fotoReducida) : '';
+      const d = await store.importar({ url, texto, video, foto, etiquetas: usadas });
       fuente = { fuente_texto: d.fuente_texto ?? '', video_archivo: video };
       const set = (k, v) => { if (v != null && v !== '') f.elements[k].value = v; };
       set('titulo', d.titulo); set('descripcion', d.descripcion);
       set('tiempo_min', d.tiempo_min); set('raciones', d.raciones);
+      set('kcal', d.kcal); set('proteinas', d.proteinas);
       set('ingredientes', d.ingredientes?.join('\n')); set('pasos', d.pasos?.join('\n'));
       set('etiquetas', d.etiquetas?.join(', '));
       set('video_url', d.video_url); set('autor_video', d.autor_video);
@@ -499,7 +521,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       if (TIPOS.includes(d.tipo)) f.elements.tipo.value = d.tipo;
       try {
         const blob = d.imagen ? await store.resizeImage(await store.dataURLToBlob(d.imagen))
-          : archivo ? await store.resizeImage(await fotograma(archivo)) : null;
+          : archivo ? await store.resizeImage(await fotograma(archivo)) : fotoReducida;
         if (blob) sugerirFoto(URL.createObjectURL(blob), () => ponerFoto(blob));
       } catch { /* sin imagen legible: se puede subir una foto a mano */ }
       // Un enlace corto (vm.tiktok.com/…) solo se sabe que está repetido después de resolverlo.
@@ -520,10 +542,12 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       btn.disabled = false;
     }
   });
-  // Elegir el vídeo ya es decir "impórtalo": no hace falta volver a pulsar el botón.
-  document.getElementById('fImportar')?.video.addEventListener('change', e => {
-    if (e.target.files[0]) e.target.form.requestSubmit();
-  });
+  // Elegir el vídeo o la foto ya es decir "impórtalo": no hace falta volver a pulsar el botón.
+  for (const campo of ['video', 'foto']) {
+    document.getElementById('fImportar')?.[campo].addEventListener('change', e => {
+      if (e.target.files[0]) e.target.form.requestSubmit();
+    });
+  }
 
   f.addEventListener('submit', async e => {
     e.preventDefault();
@@ -540,6 +564,7 @@ async function vistaFormulario(id, q = new URLSearchParams()) {
       titulo: d.titulo.trim(), descripcion: d.descripcion.trim(),
       momento: d.momento, tipo: d.tipo,
       tiempo_min: +d.tiempo_min || null, raciones: +d.raciones || null,
+      kcal: d.kcal === '' ? null : Math.round(+d.kcal), proteinas: d.proteinas === '' ? null : Math.round(+d.proteinas),
       etiquetas: [...new Set(d.etiquetas.split(',').map(s => s.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))],
       ingredientes: lineas(d.ingredientes), pasos: lineas(d.pasos),
       video_url: d.video_url.trim(), autor_video: d.autor_video,

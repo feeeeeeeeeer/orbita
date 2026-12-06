@@ -60,3 +60,14 @@ test('valida las acciones que propone Jarvis', () => {
   assert.equal(limpiarAccion({ tipo: 'completar_tarea', id: "x' or 1=1" }, hoy), null);
   assert.deepEqual(limpiarAccion({ tipo: 'pasos', numero: 8432.4 }, hoy), { tipo: 'pasos', fecha: hoy, pasos: 8432 });
 });
+
+test('gastos fijos: apunta los meses que faltan cuando llega su día', async () => {
+  const { recurrentesPendientes, ultimoAlCrear } = await import('../js/calculos.js');
+  const alquiler = { id: 'a', dia: 1, ultimo: '2026-10' };
+  const gym = { id: 'g', dia: 31, ultimo: '2026-10' };
+  const p = recurrentesPendientes([alquiler, gym], '2026-12-05');
+  assert.deepEqual(p.map(x => `${x.recurrente.id} ${x.fecha}`), ['a 2026-11-01', 'a 2026-12-01', 'g 2026-11-30']);
+  assert.deepEqual(recurrentesPendientes([{ dia: 10, ultimo: '2026-12' }], '2026-12-20'), [], 'el mes ya apuntado no se repite');
+  assert.equal(ultimoAlCrear(1, '2026-12-05'), '2026-12', 'su día ya pasó: este mes se da por apuntado');
+  assert.equal(ultimoAlCrear(20, '2026-12-05'), '2026-11', 'aún no ha llegado: se apunta este mes');
+});

@@ -156,6 +156,15 @@ Usa el mismo `ATAJO_TOKEN`. En **Atajos → Automatización → +**, *Hora del d
 
 Los pasos se guardan en el día de hoy (hora de Madrid; cámbiala con `TZ_ATAJO`). También puedes mandar `fecha` (`AAAA-MM-DD`).
 
+## Jarvis en Telegram
+
+Escríbele al bot como a Jarvis: «he gastado 15 € en una comida», «hoy he caminado 12.000 pasos», «añádeme una reunión mañana a las 15h». Lo apunta en la web al momento. Si le pasas el enlace o una foto de una receta, la guarda en el recetario. Para seguir una conversación («¿y mañana?»), responde a su último mensaje.
+
+1. Necesitas las variables del atajo `ATAJO_USER_ID` y `SUPABASE_SERVICE_ROLE_KEY` (ver más arriba).
+2. En Telegram habla con **@BotFather** → `/newbot`, elige nombre y copia el token en `TELEGRAM_BOT_TOKEN` (Vercel).
+3. Despliega y abre una vez `https://TU-WEB/api/telegram` en el navegador: conecta el bot con la web.
+4. Escríbele al bot: te contesta con tu número de chat. Ponlo en `TELEGRAM_CHAT_ID`, vuelve a desplegar y listo. Solo te hará caso a ti.
+
 ## Ideas para seguir
 
 - Importar el CSV del banco directamente (de momento: pegar el extracto a Jarvis).

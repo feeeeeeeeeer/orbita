@@ -8,6 +8,9 @@
     },
     "api/ia.js": {
       "maxDuration": 60
+    },
+    "api/telegram.js": {
+      "maxDuration": 300
     }
   },
   "crons": [

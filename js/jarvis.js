@@ -1,10 +1,10 @@
 // Jarvis: asistente con voz que conoce tus datos (dinero, tareas, hábitos, salud y recetas) y actúa.
 // El navegador le manda a /api/ia un resumen de tus datos; la IA contesta y propone acciones, que se
-// validan aquí (calculos.js → limpiarAccion) y se guardan con tu sesión, como si las hicieras a mano.
+// validan (jarvis-nucleo.js → calculos.js) y se guardan con tu sesión, como si las hicieras a mano.
 // La conversación se queda en este navegador.
 import * as store from './store.js';
-import { esc, toast, hoy, sumarDias, lunesDe, diaSemana, euros, numero, formatear } from './util.js';
-import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion } from './calculos.js';
+import { esc, toast, hoy, euros, numero, formatear } from './util.js';
+import { armarContexto, ejecutarAcciones } from './jarvis-nucleo.js';
 
 const $app = document.getElementById('app');
 const CLAVE = 'orbita.jarvis';
@@ -28,124 +28,19 @@ document.addEventListener('keydown', e => {
 
 /* ---------- contexto: lo que Jarvis sabe de ti ---------- */
 
-// El recetario es lo que más pesa del contexto: solo va si se habla de comer (o del menú). Así cada
-// mensaje gasta menos de la cuota gratuita de la IA, que también cuenta palabras por minuto.
-const DE_COMIDA = /com[eií]|cen[ao]|desayun|merend|receta|men[uú]|plato|cocin|hambre|kcal|calor[ií]|dieta|planific/i;
-
 async function contexto(charla = '') {
-  const h = hoy();
   const [tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas] = await Promise.all([
     store.filas('tareas'), store.filas('habitos'), store.filas('movimientos', 'fecha'), store.filas('dias', 'fecha'),
     store.filas('ingestas'), store.filas('entrenos'), store.getPerfil(), store.list(), store.comidas(),
   ]);
-  const mes = mesDe(h);
-  const meses = resumenMeses(movs, mes, 6);
-  const n = necesidades(perfil);
-  const delDia = (xs, d = h) => xs.filter(x => x.fecha === d);
-  const ultimaVez = new Map();
-  for (const c of comidas) if (c.hecha && (ultimaVez.get(c.receta_id) ?? '') < c.fecha) ultimaVez.set(c.receta_id, c.fecha);
-  const porId = new Map(recetas.map(r => [r.id, r.titulo]));
-  const lunes = lunesDe(h);
-  const diaHoy = delDia(dias)[0] ?? {};
-
-  return {
-    hoy: h, dia_semana: diaSemana(h), hora: new Date().toTimeString().slice(0, 5), nombre: perfil.nombre || null,
-    tareas: tareas.filter(t => t.fecha === h || (!t.hecha && (!t.fecha || t.fecha <= sumarDias(h, 14)))).slice(0, 80)
-      .map(({ id, titulo, fecha, hora, hecha, importante }) => ({ id, titulo, fecha, hora, hecha, importante })),
-    habitos: habitos.map(x => ({ id: x.id, nombre: x.nombre, momento: x.momento, toca_hoy: tocaHabito(x, h), hecho_hoy: !!x.hechos?.includes(h), racha: racha(x, h) })),
-    dinero: {
-      ...meses.at(-1), presupuesto: perfil.presupuesto ?? null,
-      gastos_por_categoria: gastosPorCategoria(movs, mes),
-      meses_anteriores: meses.slice(0, -1),
-      categorias_usadas: [...new Set(movs.map(m => m.categoria))],
-      ultimos: movs.slice(-20).map(({ fecha, tipo, importe, categoria, concepto }) => ({ fecha, tipo, importe: +importe, categoria, concepto })),
-    },
-    salud: {
-      pasos_hoy: diaHoy.pasos ?? null, objetivo_pasos: perfil.objetivo_pasos ?? 10000,
-      pasos_7_dias: Array.from({ length: 7 }, (_, i) => { const d = sumarDias(h, i - 6); return { fecha: d, pasos: delDia(dias, d)[0]?.pasos ?? null }; }),
-      sueno_hoy: diaHoy.sueno ?? null, animo_hoy: diaHoy.animo ?? null,
-      comidas_hoy: delDia(ingestas).map(({ momento, texto, kcal, proteinas }) => ({ momento, texto, kcal, proteinas })),
-      objetivo_kcal: n?.kcal ?? null, objetivo_proteinas: n?.proteinas ?? null,
-      entreno_hoy: delDia(entrenos).map(({ ejercicio, series, reps, kg, minutos }) => ({ ejercicio, series, reps, kg, minutos })),
-      dias_con_entreno: [...new Set(entrenos.map(e => e.fecha))].slice(-7),
-      perfil: perfil.altura ? { altura: perfil.altura, peso: perfil.peso, edad: perfil.edad, objetivo: perfil.objetivo, dias_gym: perfil.dias_gym } : null,
-      rutina: perfil.rutina?.dias?.map(d => ({ nombre: d.nombre, ejercicios: d.ejercicios.map(x => `${x.nombre} ${x.series}×${x.reps}`) })) ?? null,
-    },
-    ...(DE_COMIDA.test(charla) && {
-      recetas: recetas.slice(0, 300).map(r => ({ id: r.id, titulo: r.titulo, momento: r.momento, tipo: r.tipo, kcal: r.kcal ?? null, ultima_vez: ultimaVez.get(r.id) ?? null })),
-    }),
-    menu_semana: comidas.filter(c => c.fecha >= lunes && c.fecha <= sumarDias(lunes, 6) && porId.has(c.receta_id))
-      .map(c => ({ fecha: c.fecha, momento: c.momento, receta: porId.get(c.receta_id), hecha: c.hecha })),
-  };
+  return armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas },
+    { h: hoy(), hora: new Date().toTimeString().slice(0, 5), charla });
 }
 
 /* ---------- acciones ---------- */
 
-// Ejecuta las acciones válidas y devuelve una frase por cada una (lo hecho o lo que falló).
-async function ejecutar(acciones) {
-  const h = hoy();
-  const hechos = [];
-  let ir = null;
-  for (const bruta of acciones ?? []) {
-    const a = limpiarAccion(bruta, h);
-    if (!a) continue;
-    try {
-      switch (a.tipo) {
-        case 'gasto': case 'ingreso':
-          await store.guardarFila('movimientos', { fecha: a.fecha, tipo: a.tipo, importe: a.importe, categoria: a.categoria, concepto: a.concepto });
-          hechos.push(`${a.tipo === 'gasto' ? 'Gasto' : 'Ingreso'} de ${euros(a.importe)} en ${a.categoria}`);
-          break;
-        case 'tarea':
-          await store.guardarFila('tareas', { fecha: a.fecha, titulo: a.titulo, hora: a.hora, importante: a.importante });
-          hechos.push(`Tarea «${a.titulo}»${a.fecha !== h ? ` para el ${diaSemana(a.fecha)}` : ''}${a.hora ? ` a las ${a.hora}` : ''}`);
-          break;
-        case 'completar_tarea': {
-          const t = (await store.filas('tareas')).find(x => x.id === a.id);
-          if (!t) throw new Error('esa tarea ya no existe');
-          await store.guardarFila('tareas', { ...t, hecha: true });
-          hechos.push(`Hecha: «${t.titulo}»`);
-          break;
-        }
-        case 'habito':
-          await store.guardarFila('habitos', { nombre: a.nombre, momento: a.momento });
-          hechos.push(`Hábito nuevo: «${a.nombre}»`);
-          break;
-        case 'marcar_habito': {
-          const x = (await store.filas('habitos')).find(y => y.id === a.id);
-          if (!x) throw new Error('ese hábito ya no existe');
-          if (!x.hechos?.includes(a.fecha)) await store.guardarFila('habitos', { ...x, hechos: [...(x.hechos ?? []), a.fecha].sort() });
-          hechos.push(`Hábito cumplido: «${x.nombre}»`);
-          break;
-        }
-        case 'pasos':
-          await store.guardarDia(a.fecha, { pasos: a.pasos });
-          hechos.push(`${numero(a.pasos)} pasos apuntados`);
-          break;
-        case 'ejercicio':
-          await store.guardarFila('entrenos', { fecha: a.fecha, ejercicio: a.ejercicio, series: a.series, reps: a.reps, kg: a.kg, minutos: a.minutos });
-          hechos.push(`Entreno: ${a.ejercicio}`);
-          break;
-        case 'comida':
-          await store.guardarFila('ingestas', { fecha: a.fecha, momento: a.momento, texto: a.texto, kcal: a.kcal, proteinas: a.proteinas });
-          hechos.push(`Comida: ${a.texto}${a.kcal != null ? ` (${numero(a.kcal)} kcal)` : ''}`);
-          break;
-        case 'planificar_receta': {
-          const r = await store.get(a.id);
-          if (!r) throw new Error('esa receta no existe');
-          await store.addComida({ fecha: a.fecha, momento: a.momento, receta_id: a.id, hecha: a.fecha < h });
-          hechos.push(`«${r.titulo}» en el menú del ${diaSemana(a.fecha)} (${a.momento})`);
-          break;
-        }
-        case 'ir':
-          ir = a.ruta;
-          break;
-      }
-    } catch (err) {
-      hechos.push(`No he podido con «${a.tipo}»: ${err.message}`);
-    }
-  }
-  return { hechos, ir };
-}
+const db = { guardarFila: store.guardarFila, filas: store.filas, guardarDia: store.guardarDia, receta: store.get, addComida: store.addComida };
+const ejecutar = acciones => ejecutarAcciones(acciones, db, hoy());
 
 /* ---------- voz ---------- */
 

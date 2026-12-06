@@ -38,8 +38,8 @@ function tokenValido(cabecera = '') {
 }
 
 // Las claves nuevas de Supabase (sb_secret_…) van en "apikey"; las antiguas (JWT), también en Authorization.
-const servicio = () => ({ apikey: process.env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` });
-const sb = (ruta, opciones = {}) =>
+export const servicio = () => ({ apikey: process.env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` });
+export const sb = (ruta, opciones = {}) =>
   fetch(`${process.env.SUPABASE_URL}${ruta}`, { ...opciones, headers: { ...servicio(), ...opciones.headers } });
 
 async function prepararSubida() {
@@ -50,7 +50,8 @@ async function prepararSubida() {
   return { ruta, subida: `${process.env.SUPABASE_URL}/storage/v1${url}` };
 }
 
-async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
+// También lo usa el bot de Telegram (api/telegram.js), que puede mandar una foto (data URL).
+export async function guardarDesdeAtajo({ url = '', texto = '', ruta = '', foto = '' }, origen) {
   const usuario = process.env.ATAJO_USER_ID;
   if (ruta && !new RegExp(`^${usuario}/[\\w-]+\\.mp4$`).test(ruta)) return { status: 400, mensaje: 'El vídeo no es válido.' };
   const borrarVideo = () => ruta && sb(`/storage/v1/object/videos/${ruta}`, { method: 'DELETE' });
@@ -69,7 +70,7 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
   let d;
   try {
     const etiquetas = [...new Set(mias.flatMap(r => r.etiquetas ?? []))];
-    d = await importarReceta({ url: limpio, texto: enlace ? '' : texto, video: ruta, etiquetas }, servicio());
+    d = await importarReceta({ url: limpio, texto: enlace ? '' : texto, video: ruta, foto, etiquetas }, servicio());
   } catch (err) {
     await borrarVideo();
     if (err.codigo === 'subir_video') {
@@ -85,7 +86,7 @@ async function guardarDesdeAtajo({ url = '', texto = '', ruta = '' }, origen) {
     kcal: d.kcal ?? null, proteinas: d.proteinas ?? null,
     etiquetas: [...new Set((d.etiquetas ?? []).map(e => e.trim().toLowerCase()).filter(Boolean))],
     video_url: d.video_url, autor_video: d.autor_video, fuente_texto: d.fuente_texto, video_archivo: ruta,
-    foto_url: d.imagen ? await subirFoto(d.imagen, usuario) : '',
+    foto_url: d.imagen || foto ? await subirFoto(d.imagen || foto, usuario) : '',
   };
   const r = await sb('/rest/v1/recetas', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify(fila),

@@ -117,6 +117,18 @@ varias raciones, calcula UNA ración. "descripcion": el nombre corto de la comid
 
 const recorta = (v, n) => JSON.stringify(v ?? {}).slice(0, n);
 
+// También lo usa el bot de Telegram (api/telegram.js). historial: [{ rol: 'jarvis' | 'yo', texto }]
+export async function preguntarJarvis({ mensaje, historial, contexto }) {
+  const charla = (Array.isArray(historial) ? historial : []).slice(-10)
+    .map(m => `${m.rol === 'jarvis' ? 'JARVIS' : 'USUARIO'}: ${String(m.texto ?? '').slice(0, 1000)}`).join('\n');
+  return pedirIA([
+    { text: PROMPT_JARVIS },
+    { text: `CONTEXTO:\n${recorta(contexto, 60000)}` },
+    ...(charla ? [{ text: `CONVERSACIÓN ANTERIOR:\n${charla}` }] : []),
+    { text: `USUARIO: ${String(mensaje).slice(0, 2000).trim()}` },
+  ], SCHEMA_JARVIS, 0.4);
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Usa POST.' });
   const falta = faltaConfig();
@@ -126,16 +138,8 @@ export default async function handler(req, res) {
   try {
     const d = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {};
     if (d.tarea === 'jarvis') {
-      const mensaje = String(d.mensaje ?? '').slice(0, 2000).trim();
-      if (!mensaje) return res.status(400).json({ error: 'Escribe algo.' });
-      const historial = (Array.isArray(d.historial) ? d.historial : []).slice(-10)
-        .map(m => `${m.rol === 'jarvis' ? 'JARVIS' : 'USUARIO'}: ${String(m.texto ?? '').slice(0, 1000)}`).join('\n');
-      return res.status(200).json(await pedirIA([
-        { text: PROMPT_JARVIS },
-        { text: `CONTEXTO:\n${recorta(d.contexto, 60000)}` },
-        ...(historial ? [{ text: `CONVERSACIÓN ANTERIOR:\n${historial}` }] : []),
-        { text: `USUARIO: ${mensaje}` },
-      ], SCHEMA_JARVIS, 0.4));
+      if (!String(d.mensaje ?? '').trim()) return res.status(400).json({ error: 'Escribe algo.' });
+      return res.status(200).json(await preguntarJarvis(d));
     }
     if (d.tarea === 'rutina') {
       return res.status(200).json(await pedirIA([

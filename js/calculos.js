@@ -1,7 +1,7 @@
 // Cálculos del panel de vida, sin red ni DOM (así se prueban con node --test).
 // Fechas siempre 'AAAA-MM-DD' en hora local; meses 'AAAA-MM'.
 
-import { aFecha, sumarDias } from './util.js';
+import { aFecha, sumarDias, normalizarTexto } from './util.js';
 
 export const mesDe = fecha => fecha.slice(0, 7);
 export function sumarMeses(mes, n) {
@@ -16,11 +16,15 @@ export const diaSemanaIdx = fecha => (aFecha(fecha).getDay() + 6) % 7;
 
 const redondear = n => Math.round(n * 100) / 100;
 
+// Pasar dinero entre tus cuentas no es ni gasto ni ingreso: cuenta en el saldo, no en los totales.
+export const TRANSFERENCIA = 'transferencia';
+export const esTransferencia = m => m.categoria === TRANSFERENCIA;
+
 // Los n meses que acaban en `hasta`, del más antiguo al más reciente, con sus totales.
 export function resumenMeses(movimientos, hasta, n = 6) {
   const meses = Array.from({ length: n }, (_, i) => sumarMeses(hasta, i - n + 1));
   return meses.map(mes => {
-    const del = movimientos.filter(m => mesDe(m.fecha) === mes);
+    const del = movimientos.filter(m => mesDe(m.fecha) === mes && !esTransferencia(m));
     const suma = tipo => redondear(del.filter(m => m.tipo === tipo).reduce((s, m) => s + Number(m.importe), 0));
     const ingresos = suma('ingreso'), gastos = suma('gasto');
     return { mes, ingresos, gastos, neto: redondear(ingresos - gastos) };
@@ -30,10 +34,121 @@ export function resumenMeses(movimientos, hasta, n = 6) {
 export function gastosPorCategoria(movimientos, mes) {
   const t = new Map();
   for (const m of movimientos) {
-    if (m.tipo === 'gasto' && mesDe(m.fecha) === mes) t.set(m.categoria, (t.get(m.categoria) ?? 0) + Number(m.importe));
+    if (m.tipo === 'gasto' && mesDe(m.fecha) === mes && !esTransferencia(m)) t.set(m.categoria, (t.get(m.categoria) ?? 0) + Number(m.importe));
   }
   return [...t].map(([categoria, total]) => ({ categoria, total: redondear(total) })).sort((a, b) => b.total - a.total);
 }
+
+// Mismo gasto aunque cambien mayúsculas o tildes («Spotify» = «spotify»).
+export const clave = m => normalizarTexto((m.concepto || m.categoria || '').trim());
+
+// Gastos hormiga: pagos pequeños (≤ tope) que se repiten en el mes, sumados y a un año a ese ritmo.
+export function gastosHormiga(movimientos, mes, tope = 10) {
+  const g = new Map();
+  for (const m of movimientos) {
+    if (m.tipo !== 'gasto' || mesDe(m.fecha) !== mes || Number(m.importe) > tope || esTransferencia(m)) continue;
+    const k = clave(m);
+    const x = g.get(k) ?? { concepto: m.concepto || m.categoria, veces: 0, total: 0 };
+    x.veces++; x.total += Number(m.importe);
+    g.set(k, x);
+  }
+  return [...g.values()].filter(x => x.veces >= 2)
+    .map(x => ({ ...x, total: redondear(x.total), anual: redondear(x.total * 12) }))
+    .sort((a, b) => b.total - a.total);
+}
+
+// Cobros que han subido: un concepto que aparece una sola vez este mes y una sola vez en alguno
+// de los 3 meses anteriores (suscripción, recibo), y ahora cuesta más.
+// ponytail: si el banco cambia el texto del concepto cada mes («LUZ 11/26») no se empareja.
+export function subidas(movimientos, mes) {
+  const porMes = new Map();
+  for (const m of movimientos) {
+    if (m.tipo !== 'gasto' || esTransferencia(m)) continue;
+    const k = `${mesDe(m.fecha)}|${clave(m)}`;
+    porMes.set(k, [...(porMes.get(k) ?? []), m]);
+  }
+  const fuera = [];
+  for (const [k, [m, ...otros]] of porMes) {
+    if (!k.startsWith(`${mes}|`) || otros.length || !m.concepto) continue;
+    for (let i = 1; i <= 3; i++) {
+      const antes = porMes.get(`${sumarMeses(mes, -i)}|${clave(m)}`);
+      if (!antes) continue;
+      if (antes.length === 1 && Number(m.importe) > Number(antes[0].importe)) {
+        fuera.push({ concepto: m.concepto, antes: Number(antes[0].importe), ahora: Number(m.importe), subida: redondear(m.importe - antes[0].importe) });
+      }
+      break;
+    }
+  }
+  return fuera.sort((a, b) => b.subida - a.subida);
+}
+
+// Tu próximo mes: el siguiente cobro de cada fijo (desde mañana) y lo que queda libre.
+export function proximoMes(recurrentes, hoy) {
+  const cobros = recurrentes.map(r => {
+    for (const mes of [mesDe(hoy), sumarMeses(mesDe(hoy), 1)]) {
+      const [a, m] = mes.split('-').map(Number);
+      const fecha = `${mes}-${String(Math.min(r.dia, new Date(a, m, 0).getDate())).padStart(2, '0')}`;
+      if (fecha > hoy) return { ...r, fecha };
+    }
+  }).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const suma = tipo => redondear(cobros.filter(c => c.tipo === tipo).reduce((s, c) => s + Number(c.importe), 0));
+  const entra = suma('ingreso'), sale = suma('gasto');
+  return { cobros, entra, sale, libre: redondear(entra - sale) };
+}
+
+/* ---------- cuentas, saldo e importación de extractos ---------- */
+
+// Lo apuntado sin cuenta (Jarvis, Telegram, lo de antes de tener cuentas) es de la primera cuenta creada.
+export const cuentaDe = (m, cuentas) => m.cuenta_id ?? cuentas[0]?.id ?? null;
+export const deCuenta = (filas, cuenta, cuentas) => (cuenta ? filas.filter(f => cuentaDe(f, cuentas) === cuenta) : filas);
+
+// Saldo de una cuenta: el que dijiste a fecha "desde" (incluye lo de ese día) más lo apuntado después.
+// ponytail: un gasto con fecha "desde" apuntado después de poner el saldo no cuenta; ajusta el saldo si pasa.
+export function saldo(cuenta, movimientos, cuentas) {
+  return redondear(movimientos.reduce((s, m) => (cuentaDe(m, cuentas) === cuenta.id && m.fecha > cuenta.desde
+    ? s + (m.tipo === 'ingreso' ? 1 : -1) * Number(m.importe) : s), Number(cuenta.saldo_inicial)));
+}
+
+const huella = m => `${m.fecha}|${m.tipo}|${Number(m.importe).toFixed(2)}|${clave(m)}`;
+
+// Marca como repetido lo que ya está apuntado en esa cuenta (misma fecha, tipo, importe y concepto).
+// Cuenta las veces: dos cafés iguales el mismo día en el extracto y uno ya apuntado → solo uno repetido.
+export function marcarRepetidos(nuevos, existentes) {
+  const quedan = new Map();
+  for (const m of existentes) quedan.set(huella(m), (quedan.get(huella(m)) ?? 0) + 1);
+  return nuevos.map(m => {
+    const n = quedan.get(huella(m)) ?? 0;
+    if (n) quedan.set(huella(m), n - 1);
+    return { ...m, repetido: n > 0 };
+  });
+}
+
+// La categoría que le pusiste la última vez a cada concepto: así lo que corriges se recuerda.
+export function categoriasRecordadas(movimientos) {
+  const r = new Map();
+  for (const m of [...movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.creado).localeCompare(String(b.creado)))) {
+    if (m.concepto) r.set(clave(m), m.categoria);
+  }
+  return r;
+}
+
+// La otra mitad de una transferencia hecha desde la app: mismo día e importe, tipo contrario, otra cuenta.
+export const otraMitad = (m, movimientos, cuentas) => (esTransferencia(m) ? movimientos.find(x => x.id !== m.id && esTransferencia(x)
+  && x.fecha === m.fecha && Number(x.importe) === Number(m.importe) && x.tipo !== m.tipo && cuentaDe(x, cuentas) !== cuentaDe(m, cuentas)) : undefined);
+
+// Huchas: cuánto apartar al mes para llegar al objetivo en su fecha (null si no tiene fecha o ya está).
+export function ritmoHucha({ objetivo, apartado, fecha }, hoy) {
+  const falta = Number(objetivo) - Number(apartado);
+  if (!fecha || falta <= 0) return null;
+  const [a, m] = fecha.split('-').map(Number), [ah, mh] = hoy.split('-').map(Number);
+  const meses = Math.max(1, a * 12 + m - (ah * 12 + mh));
+  return { meses, alMes: Math.ceil((falta / meses) * 100) / 100 };
+}
+
+// Peso: los registros con peso de los últimos `dias`, del más antiguo al más reciente.
+export const serieDePeso = (dias, hoy, n = 180) => dias
+  .filter(d => d.peso != null && d.fecha <= hoy && d.fecha > sumarDias(hoy, -n))
+  .sort((a, b) => a.fecha.localeCompare(b.fecha)).map(d => ({ fecha: d.fecha, peso: Number(d.peso) }));
 
 /* ---------- hábitos ---------- */
 
@@ -115,7 +230,10 @@ export function limpiarAccion(a, hoy) {
   switch (a.tipo) {
     case 'gasto': case 'ingreso': {
       const importe = num(a.importe, 0.01, 1e7);
-      return importe ? { tipo: a.tipo, fecha, importe: redondear(importe), categoria: texto(a.categoria, 40).toLowerCase() || 'otros', concepto: texto(a.texto, 120) } : null;
+      return importe ? {
+        tipo: a.tipo, fecha, importe: redondear(importe), categoria: texto(a.categoria, 40).toLowerCase() || 'otros', concepto: texto(a.texto, 120),
+        ...(esId(a.cuenta) && { cuenta_id: a.cuenta }),
+      } : null;
     }
     case 'tarea': {
       const titulo = texto(a.texto);

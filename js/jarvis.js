@@ -29,11 +29,12 @@ document.addEventListener('keydown', e => {
 /* ---------- contexto: lo que Jarvis sabe de ti ---------- */
 
 async function contexto(charla = '') {
-  const [tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas] = await Promise.all([
+  const [tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas, cuentas, huchas] = await Promise.all([
     store.filas('tareas'), store.filas('habitos'), store.filas('movimientos', 'fecha'), store.filas('dias', 'fecha'),
     store.filas('ingestas'), store.filas('entrenos'), store.getPerfil(), store.list(), store.comidas(),
+    store.filas('cuentas').catch(() => []), store.filas('huchas').catch(() => []), // sin las tablas aún, sin ellas
   ]);
-  return armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas },
+  return armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas, cuentas, huchas },
     { h: hoy(), hora: new Date().toTimeString().slice(0, 5), charla });
 }
 

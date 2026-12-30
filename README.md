@@ -7,9 +7,9 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 ## Panel de vida
 
 - **Hoy** (`#/`): saludo, «las 3 de hoy» (tareas marcadas con ★), agenda, hábitos del día, dinero del mes con presupuesto, pasos y calorías, lo que hay en la mesa según la semana de cocina, ánimo, sueño, peso y un diario.
-- **Dinero** (`#/dinero`): apuntas ingresos y gastos con categoría, y los **fijos** (alquiler, nómina, suscripciones) se apuntan solos cada mes; ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
+- **Dinero** (`#/dinero`): **cuentas** (una ventana por banco o tarjeta, o «Todas» juntas) con su **saldo**, que parte de lo que tienes hoy y se calcula solo, **transferencias** entre ellas (cambian los saldos, no cuentan como gasto ni ingreso: es la categoría «transferencia») y **huchas** para apartar dinero con objetivo y fecha; apuntas ingresos y gastos con categoría, y los **fijos** (alquiler, nómina, suscripciones) se apuntan solos cada mes. **Importar extracto**: subes el CSV, Excel o PDF del banco, la IA saca los movimientos y les pone categoría, lo ya apuntado no se repite y las categorías que corrijas (al importar o en la lista de movimientos) se recuerdan. Jarvis sabe el saldo de cada cuenta y apunta en la que le digas. Ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, **tu próximo mes** (los fijos que vienen y lo que queda libre), los **gastos hormiga** (lo pequeño que se repite, a un año), los cobros que **han subido**, **¿y si lo recortas?** (marca y te dice cuánto ahorrarías al año), los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
 - **Día** (`#/dia`): plan del día con horas, bandeja de «algún día», pendientes de días anteriores (un botón los pasa a hoy) y **hábitos agrupados en rutinas** (mañana, tarde, noche) con días de la semana, rachas, % de cumplimiento y un mapa de calor de 12 semanas.
-- **Salud** (`#/salud`): pasos con objetivo y gráfico de 14 días, sueño y peso; **comidas con calorías y proteína calculadas por la IA** (o apuntar con un toque lo planificado en la semana); entreno con ejercicios, series, reps y kilos.
+- **Salud** (`#/salud`): pasos con objetivo y gráfico de 14 días, sueño y peso (con su gráfico de los últimos 6 meses); **comidas con calorías y proteína calculadas por la IA** (o apuntar con un toque lo planificado en la semana); entreno con ejercicios, series, reps y kilos.
 - **Mi rutina**: con tu altura, peso, edad, días de gimnasio, minutos, objetivo, nivel, material y lesiones calcula tus kcal y proteína (Mifflin-St Jeor) y la IA diseña una **rutina por días**. Desde «Entreno» la sigues ejercicio a ejercicio y ves lo que levantaste la última vez.
 - **Jarvis** (`#/jarvis`, el botón azul o Ctrl/⌘ + J): chat con **voz** (dictado y lectura en voz alta, en navegadores que lo soportan). Le llega un resumen de todos tus datos y puede **apuntar gastos e ingresos, crear y completar tareas, crear y marcar hábitos, apuntar pasos, comidas y ejercicios, planificar recetas y llevarte a una página**. También responde «¿cómo voy de dinero?», «organízame el día» o «¿qué ceno?». Puedes pegarle un extracto del banco y que apunte los movimientos.
 - **Cocina** (`#/cocina`): el recetario de siempre, con su submenú (Recetas, Semana, Lista, Añadir).
@@ -36,7 +36,7 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 - **Semana**: planificas desayuno, comida, merienda y cena; marcas lo que has cocinado; *Rellenar huecos* propone comidas y cenas empezando por lo que hace más tiempo que no haces.
 - **Lista de la compra**: junta los ingredientes de lo planificado y de las recetas que añadas, suma los repetidos (`200 g de arroz` + `0,1 kg de arroz` → `300 g de arroz`), escala a las personas que elijas y se copia para WhatsApp. Se guarda en la nube: lo que tachas en el súper con el móvil también aparece tachado en el ordenador.
 - **Sin conexión**: la app y las últimas recetas que has abierto se ven aunque no haya red.
-- **Copia de seguridad**: en Recetas, «Descargar copia de seguridad» baja un JSON con todas las recetas, el calendario y la lista.
+- **Copia de seguridad**: en Recetas, «Descargar copia de seguridad» baja un JSON con todo (recetas, calendario, lista, dinero, día y salud) y «Restaurar copia» lo vuelve a cargar.
 - **Privada**: solo entra mi cuenta. No hay registro.
 
 ## Tecnologías
@@ -92,7 +92,7 @@ dev.js                Servidor local sin dependencias (npm run dev)
 ### 1. Supabase
 
 1. Crea un proyecto en https://supabase.com (plan gratuito).
-2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas`, `perfil` y `recurrentes`).
+2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas`, `perfil`, `recurrentes`, `cuentas` y `huchas`).
 3. **Authentication → Users → Add user**: crea tu usuario con correo y contraseña (si ya lo tienes, sáltatelo).
 4. **Authentication → Sign In / Providers**: desactiva **Allow new users to sign up**. Así nadie más puede crearse una cuenta.
 5. **Project Settings → API**: copia *Project URL* y *anon public key* en `js/config.js` y en `.env`.
@@ -167,10 +167,7 @@ Escríbele al bot como a Jarvis: «he gastado 15 € en una comida», «hoy he c
 
 ## Ideas para seguir
 
-- Importar el CSV del banco directamente (de momento: pegar el extracto a Jarvis).
-- Gráfico de peso a lo largo del tiempo (los datos ya se guardan en `dias`).
 - Avisos (notificaciones push) de hábitos y tareas con hora.
 
 - Raciones distintas para cada comida del calendario.
-- Restaurar desde la copia de seguridad (ahora se puede cargar a mano desde el Table Editor de Supabase).
 - Borrar los vídeos subidos de importaciones que no llegaste a guardar (si el 1 GB gratis de Storage se queda corto).

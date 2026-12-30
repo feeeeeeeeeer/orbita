@@ -2,9 +2,10 @@
 //   tarea 'jarvis': { mensaje, historial: [{ rol, texto }], contexto }  → { respuesta, acciones: [...] }
 //   tarea 'rutina': { perfil, necesidades }                              → { resumen, dias: [...], cardio, progresion, consejos }
 //   tarea 'kcal':   { texto }                                            → { kcal, proteinas, descripcion }
+//   tarea 'extracto': { texto? | pdf? (data URL), categorias }           → { movimientos: [{ fecha, concepto, importe, tipo, categoria }] }
 // Las acciones de Jarvis las ejecuta el navegador con la sesión del usuario, después de validarlas
 // (js/calculos.js → limpiarAccion). Aquí no se escribe nada en la base de datos.
-import { pedirIA, autorizado, faltaConfig } from './importar.js';
+import { pedirIA, autorizado, faltaConfig, enLinea } from './importar.js';
 
 const N = { type: 'NUMBER', nullable: true };
 const I = { type: 'INTEGER', nullable: true };
@@ -21,7 +22,7 @@ const SCHEMA_JARVIS = {
         properties: {
           tipo: { type: 'STRING', enum: ['gasto', 'ingreso', 'tarea', 'completar_tarea', 'habito', 'marcar_habito', 'pasos', 'ejercicio', 'comida', 'planificar_receta', 'ir'] },
           fecha: S, texto: S, importe: N, categoria: S, hora: S, importante: { type: 'BOOLEAN', nullable: true },
-          id: S, momento: S, numero: N, proteinas: N, series: I, reps: I, kg: N, minutos: I, ruta: S,
+          id: S, cuenta: S, momento: S, numero: N, proteinas: N, series: I, reps: I, kg: N, minutos: I, ruta: S,
         },
         required: ['tipo'],
       },
@@ -42,6 +43,9 @@ Tienes un CONTEXTO en JSON con sus datos reales. Reglas:
 - Fechas en formato AAAA-MM-DD. «Mañana», «el viernes»… calcúlalos a partir de "hoy" del contexto.
 - Importes en euros, positivos. "gasto" o "ingreso" con "categoria" en minúscula (comida, casa,
   transporte, ocio, salud, ropa, suscripciones, nómina, otros…) reutilizando las que ya usa.
+  Si dice de qué cuenta (dinero.cuentas: «con la tarjeta», «en BBVA»), pon su "id" en "cuenta";
+  si no, déjala vacía y va a la principal. El saldo de cada cuenta está en dinero.cuentas; las huchas,
+  en dinero.huchas. "transferencia" es pasar dinero entre sus cuentas: no es gasto ni ingreso.
 - "tarea": "texto" es el título; "hora" en HH:MM si la dice; "importante": true si es prioritaria.
 - "completar_tarea" y "marcar_habito" llevan el "id" exacto del contexto.
 - "habito": "texto" es el nombre y "momento" mañana, tarde o noche si lo indica.
@@ -115,6 +119,35 @@ const PROMPT_KCAL = `Estima las calorías y los gramos de proteína de lo que ha
 Si no dice la cantidad, supón una ración normal en España. Si es una receta con ingredientes para
 varias raciones, calcula UNA ración. "descripcion": el nombre corto de la comida, en español, sin cifras.`;
 
+const SCHEMA_EXTRACTO = {
+  type: 'OBJECT',
+  properties: {
+    movimientos: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          fecha: { type: 'STRING' }, concepto: { type: 'STRING' }, importe: { type: 'NUMBER' },
+          tipo: { type: 'STRING', enum: ['gasto', 'ingreso'] }, categoria: { type: 'STRING' },
+        },
+        required: ['fecha', 'concepto', 'importe', 'tipo', 'categoria'],
+      },
+    },
+  },
+  required: ['movimientos'],
+};
+
+const PROMPT_EXTRACTO = `Te paso el extracto de una cuenta bancaria española (CSV, hoja de cálculo pasada a CSV o PDF).
+Saca TODOS los movimientos, uno por línea del extracto, sin juntar ni inventar ninguno.
+- "fecha": la de la operación (no la de valor), en AAAA-MM-DD. Los extractos españoles ponen DD/MM/AAAA.
+- "importe": positivo siempre, en euros. "tipo": "gasto" si sale dinero (cargo, negativo), "ingreso" si entra.
+- "concepto": corto y legible, como lo diría una persona («Mercadona», «Netflix», «Nómina Acme»,
+  «Bizum de Ana»). Quita números de tarjeta, referencias y códigos.
+- "categoria": en minúscula, una de las CATEGORÍAS que te paso si encaja; si ninguna encaja, una palabra nueva.
+  Los traspasos entre cuentas propias (traspaso, a/desde cuenta de ahorro, pago de la tarjeta propia) van
+  con categoría "transferencia". Un Bizum o una transferencia a otra persona no lo es.
+- Ignora las filas de saldo, totales, cabeceras y publicidad. Si no hay ningún movimiento, lista vacía.`;
+
 const recorta = (v, n) => JSON.stringify(v ?? {}).slice(0, n);
 
 // También lo usa el bot de Telegram (api/telegram.js). historial: [{ rol: 'jarvis' | 'yo', texto }]
@@ -151,6 +184,17 @@ export default async function handler(req, res) {
       const texto = String(d.texto ?? '').slice(0, 4000).trim();
       if (!texto) return res.status(400).json({ error: 'Escribe lo que has comido.' });
       return res.status(200).json(await pedirIA([{ text: PROMPT_KCAL }, { text: texto }], SCHEMA_KCAL, 0.1));
+    }
+    if (d.tarea === 'extracto') {
+      const texto = String(d.texto ?? '').slice(0, 150000).trim();
+      const pdf = /^data:application\/pdf;base64,/.test(d.pdf ?? '') ? d.pdf : null;
+      if (!texto && !pdf) return res.status(400).json({ error: 'Sube un CSV, un Excel o un PDF del banco.' });
+      const categorias = (Array.isArray(d.categorias) ? d.categorias : []).slice(0, 60).map(c => String(c).slice(0, 40));
+      return res.status(200).json(await pedirIA([
+        { text: PROMPT_EXTRACTO },
+        { text: `CATEGORÍAS: ${categorias.join(', ')}` },
+        pdf ? enLinea(pdf) : { text: `EXTRACTO:\n${texto}` },
+      ], SCHEMA_EXTRACTO, 0.1));
     }
     res.status(400).json({ error: 'Tarea desconocida.' });
   } catch (err) {

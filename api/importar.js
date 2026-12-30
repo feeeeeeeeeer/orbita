@@ -327,7 +327,7 @@ async function aDataURL(src) {
   }
 }
 
-const enLinea = dataUrl => {
+export const enLinea = dataUrl => {
   const [, mime, data] = dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
   return { inline_data: { mime_type: mime, data } };
 };

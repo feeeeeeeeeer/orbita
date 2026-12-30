@@ -136,6 +136,14 @@ export async function guardarFila(tabla, fila) {
   return data;
 }
 
+// Varias filas de una vez (los movimientos de un extracto).
+export async function insertarFilas(tabla, nuevas) {
+  const { data, error } = await sb.from(tabla).insert(nuevas).select();
+  if (error) throw error;
+  guardarCopia(tabla, [...(copia(tabla) ?? []), ...data]);
+  return data;
+}
+
 export async function borrarFila(tabla, id) {
   const { error } = await sb.from(tabla).delete().eq('id', id);
   if (error) throw error;
@@ -205,7 +213,7 @@ async function api(ruta, datos, sinServidor) {
 export const importar = datos =>
   api('api/importar', datos, 'La importación no está disponible. Arranca el proyecto con "npm run dev".');
 
-// { tarea: 'jarvis' | 'rutina' | 'kcal', … } → ver api/ia.js
+// { tarea: 'jarvis' | 'rutina' | 'kcal' | 'extracto', … } → ver api/ia.js
 export const ia = datos =>
   api('api/ia', datos, 'La IA no está disponible. Arranca el proyecto con "npm run dev".');
 
@@ -232,7 +240,37 @@ export async function urlVideo(path) {
 
 export async function copiaDeSeguridad() {
   const [recetas, todas, lista, perfil, ...vida] = await Promise.all([list(), comidas(), getLista(), getPerfil(), ...VIDA.map(t => filas(t))]);
-  return { exportado: new Date().toISOString(), recetas, comidas: todas, lista, perfil, ...Object.fromEntries(VIDA.map((t, i) => [t, vida[i]])) };
+  return { exportado: new Date().toISOString(), recetas, comidas: todas, lista, perfil, ...Object.fromEntries(VIDA.map((t, i) => [t, vida[i]])),
+    ...Object.fromEntries(await Promise.all(OPCIONALES.map(async t => [t, await filas(t).catch(() => [])]))) };
+}
+
+// Tablas nuevas: si aún no se ha ejecutado supabase/schema.sql, no existen y se siguen sin ellas.
+const OPCIONALES = ['cuentas', 'huchas'];
+
+// Restaura una copia de seguridad: vuelve a escribir cada fila de la copia (si existe se sobrescribe
+// con la versión de la copia; si se borró, vuelve). Lo creado después de la copia no se toca.
+// Las filas pasan a tu cuenta, así que sirve también para llevarte los datos a una cuenta nueva.
+// Orden: lo que otros apuntan (recetas → comidas, cuentas → movimientos) va antes.
+export async function restaurarCopia(copiaJson) {
+  if (!copiaJson?.exportado || !Array.isArray(copiaJson.recetas)) throw new Error('Ese archivo no es una copia de Órbita.');
+  const yo = (await user()).id;
+  const tablas = [['recetas', copiaJson.recetas], ['comidas', copiaJson.comidas],
+    ...OPCIONALES.map(t => [t, copiaJson[t]]), ...VIDA.map(t => [t, copiaJson[t]])];
+  let total = 0;
+  for (const [tabla, filasCopia] of tablas) {
+    if (!Array.isArray(filasCopia) || !filasCopia.length) continue;
+    for (let i = 0; i < filasCopia.length; i += 500) {
+      const { error } = await sb.from(tabla).upsert(filasCopia.slice(i, i + 500).map(f => ({ ...f, user_id: yo })));
+      if (error) throw new Error(`${tabla}: ${error.message}`);
+    }
+    total += filasCopia.length;
+  }
+  for (const [tabla, fila] of [['lista_compra', copiaJson.lista], ['perfil', copiaJson.perfil]]) {
+    if (!fila || !Object.keys(fila).length) continue;
+    const { error } = await sb.from(tabla).upsert({ ...fila, user_id: yo });
+    if (error) throw new Error(`${tabla}: ${error.message}`);
+  }
+  return total;
 }
 
 /* ---------- Imágenes ---------- */

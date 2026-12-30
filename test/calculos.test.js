@@ -71,3 +71,110 @@ test('gastos fijos: apunta los meses que faltan cuando llega su día', async () 
   assert.equal(ultimoAlCrear(1, '2026-12-05'), '2026-12', 'su día ya pasó: este mes se da por apuntado');
   assert.equal(ultimoAlCrear(20, '2026-12-05'), '2026-11', 'aún no ha llegado: se apunta este mes');
 });
+
+import { gastosHormiga, subidas, proximoMes } from '../js/calculos.js';
+
+test('gastos hormiga: pequeños, repetidos y a un año', () => {
+  const m = [
+    { fecha: '2026-12-01', tipo: 'gasto', importe: 2.5, categoria: 'ocio', concepto: 'Café' },
+    { fecha: '2026-12-03', tipo: 'gasto', importe: 2.5, categoria: 'ocio', concepto: 'café' },
+    { fecha: '2026-12-04', tipo: 'gasto', importe: 9, categoria: 'ocio', concepto: 'Cine' },
+    { fecha: '2026-12-05', tipo: 'gasto', importe: 60, categoria: 'súper', concepto: 'Café' },
+    { fecha: '2026-11-05', tipo: 'gasto', importe: 2.5, categoria: 'ocio', concepto: 'Café' },
+  ];
+  assert.deepEqual(gastosHormiga(m, '2026-12'), [{ concepto: 'Café', veces: 2, total: 5, anual: 60 }]);
+});
+
+test('subidas: mismo cobro único que antes costaba menos', () => {
+  const m = [
+    { fecha: '2026-10-10', tipo: 'gasto', importe: 10.99, concepto: 'Netflix' },
+    { fecha: '2026-12-10', tipo: 'gasto', importe: 12.99, concepto: 'netflix' },
+    { fecha: '2026-11-02', tipo: 'gasto', importe: 30, concepto: 'Mercadona' },
+    { fecha: '2026-12-02', tipo: 'gasto', importe: 50, concepto: 'Mercadona' },
+    { fecha: '2026-12-09', tipo: 'gasto', importe: 40, concepto: 'Mercadona' },
+    { fecha: '2026-11-01', tipo: 'gasto', importe: 9, concepto: 'Gym' },
+    { fecha: '2026-12-01', tipo: 'gasto', importe: 8, concepto: 'Gym' },
+  ];
+  assert.deepEqual(subidas(m, '2026-12'), [{ concepto: 'netflix', antes: 10.99, ahora: 12.99, subida: 2 }]);
+});
+
+test('próximo mes: siguiente cobro de cada fijo y lo libre', () => {
+  const f = [
+    { tipo: 'ingreso', importe: 1800, dia: 1, concepto: 'Nómina' },
+    { tipo: 'gasto', importe: 700, dia: 31, concepto: 'Alquiler' },
+    { tipo: 'gasto', importe: '12.5', dia: 15, concepto: 'Gym' },
+  ];
+  const r = proximoMes(f, '2026-02-15');
+  assert.deepEqual(r.cobros.map(c => c.fecha), ['2026-02-28', '2026-03-01', '2026-03-15']);
+  assert.deepEqual([r.entra, r.sale, r.libre], [1800, 712.5, 1087.5]);
+});
+
+import { saldo, deCuenta, marcarRepetidos, categoriasRecordadas } from '../js/calculos.js';
+
+test('cuentas: lo que no tiene cuenta es de la primera, y el saldo parte del inicial', () => {
+  const cuentas = [{ id: 'a', saldo_inicial: 1000, desde: '2026-12-10' }, { id: 'b', saldo_inicial: '50.5', desde: '2026-12-01' }];
+  const m = [
+    { fecha: '2026-12-10', tipo: 'gasto', importe: 30 },
+    { fecha: '2026-12-11', tipo: 'gasto', importe: 20.25 },
+    { fecha: '2026-12-12', tipo: 'ingreso', importe: 100, cuenta_id: 'a' },
+    { fecha: '2026-12-12', tipo: 'gasto', importe: 10, cuenta_id: 'b' },
+  ];
+  assert.equal(saldo(cuentas[0], m, cuentas), 1079.75);
+  assert.equal(saldo(cuentas[1], m, cuentas), 40.5);
+  assert.equal(deCuenta(m, 'b', cuentas).length, 1);
+  assert.equal(deCuenta(m, null, cuentas).length, 4);
+});
+
+test('extracto: marca repetidos contando las veces', () => {
+  const ya = [{ fecha: '2026-12-01', tipo: 'gasto', importe: 2.5, concepto: 'Café' }];
+  const nuevos = [
+    { fecha: '2026-12-01', tipo: 'gasto', importe: '2.50', concepto: 'café' },
+    { fecha: '2026-12-01', tipo: 'gasto', importe: 2.5, concepto: 'Café' },
+    { fecha: '2026-12-02', tipo: 'gasto', importe: 2.5, concepto: 'Café' },
+  ];
+  assert.deepEqual(marcarRepetidos(nuevos, ya).map(m => m.repetido), [true, false, false]);
+});
+
+test('extracto: recuerda la última categoría puesta a cada concepto', () => {
+  const r = categoriasRecordadas([
+    { fecha: '2026-12-05', concepto: 'Amazon', categoria: 'casa' },
+    { fecha: '2026-11-01', concepto: 'amazon', categoria: 'otros' },
+    { fecha: '2026-12-01', concepto: '', categoria: 'súper' },
+  ]);
+  assert.equal(r.get('amazon'), 'casa');
+  assert.equal(r.size, 1);
+});
+
+import { otraMitad, ritmoHucha, serieDePeso, gastosHormiga as hormiga2 } from '../js/calculos.js';
+
+test('transferencias: fuera de ingresos, gastos y hormiga, pero dentro del saldo', () => {
+  const cuentas = [{ id: 'a', saldo_inicial: 1000, desde: '2026-11-30' }, { id: 'b', saldo_inicial: 0, desde: '2026-11-30' }];
+  const m = [
+    { id: '1', fecha: '2026-12-01', tipo: 'gasto', importe: 5, categoria: 'transferencia', cuenta_id: 'a' },
+    { id: '2', fecha: '2026-12-01', tipo: 'ingreso', importe: 5, categoria: 'transferencia', cuenta_id: 'b' },
+    { id: '3', fecha: '2026-12-02', tipo: 'gasto', importe: 5, categoria: 'transferencia', cuenta_id: 'a' },
+  ];
+  assert.deepEqual(resumenMeses(m, '2026-12', 1)[0], { mes: '2026-12', ingresos: 0, gastos: 0, neto: 0 });
+  assert.deepEqual(gastosPorCategoria(m, '2026-12'), []);
+  assert.deepEqual(hormiga2(m, '2026-12'), []);
+  assert.equal(saldo(cuentas[0], m, cuentas), 990);
+  assert.equal(otraMitad(m[0], m, cuentas)?.id, '2');
+  assert.equal(otraMitad(m[2], m, cuentas), undefined);
+});
+
+test('huchas: cuánto apartar al mes', () => {
+  assert.deepEqual(ritmoHucha({ objetivo: 1200, apartado: 200, fecha: '2027-06-30' }, '2026-12-30'), { meses: 6, alMes: 166.67 });
+  assert.deepEqual(ritmoHucha({ objetivo: 100, apartado: 0, fecha: '2026-12-31' }, '2026-12-30'), { meses: 1, alMes: 100 });
+  assert.equal(ritmoHucha({ objetivo: 100, apartado: 100, fecha: '2027-01-01' }, '2026-12-30'), null);
+  assert.equal(ritmoHucha({ objetivo: 100, apartado: 0, fecha: null }, '2026-12-30'), null);
+});
+
+test('peso: solo los días con peso, en orden', () => {
+  const d = [{ fecha: '2026-12-20', peso: '80.5' }, { fecha: '2026-12-01', peso: 82 }, { fecha: '2026-12-10', pasos: 9000 }, { fecha: '2025-01-01', peso: 90 }];
+  assert.deepEqual(serieDePeso(d, '2026-12-30'), [{ fecha: '2026-12-01', peso: 82 }, { fecha: '2026-12-20', peso: 80.5 }]);
+});
+
+test('jarvis: gasto con cuenta solo si el id tiene forma de id', () => {
+  assert.equal(limpiarAccion({ tipo: 'gasto', importe: 5, cuenta: 'abcdef12-3456' }, '2026-12-30').cuenta_id, 'abcdef12-3456');
+  assert.equal(limpiarAccion({ tipo: 'gasto', importe: 5, cuenta: "x' or 1" }, '2026-12-30').cuenta_id, undefined);
+});

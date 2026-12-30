@@ -178,6 +178,7 @@ async function vistaExplorar(q) {
     <section class="respaldo wrap">
       <p>${recetas.length} ${recetas.length === 1 ? 'receta guardada' : 'recetas guardadas'}.</p>
       <button class="btn btn--secondary" type="button" id="exportar">Descargar copia de seguridad</button>
+      <label class="btn btn--secondary">Restaurar copia<input type="file" id="restaurar" accept=".json,application/json" hidden></label>
     </section>`;
 
   const pintar = () => {
@@ -210,6 +211,18 @@ async function vistaExplorar(q) {
   document.getElementById('exportar').addEventListener('click', async () => {
     descargar(`orbita-${hoy()}.json`, await store.copiaDeSeguridad());
     toast('Copia descargada');
+  });
+  document.getElementById('restaurar').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f || !confirm('¿Restaurar esta copia? Lo que haya en la copia vuelve tal como estaba entonces (también lo que borraste). Lo creado después no se toca. Los vídeos no van en la copia.')) return;
+    try {
+      const n = await store.restaurarCopia(JSON.parse(await f.text()));
+      toast(`Copia restaurada: ${numero(n)} filas`);
+      setTimeout(() => location.reload(), 1200);
+    } catch (err) {
+      toast(`No se ha podido restaurar: ${err.message}`);
+    }
   });
   pintar();
 }

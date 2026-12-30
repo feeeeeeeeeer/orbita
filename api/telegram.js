@@ -115,11 +115,12 @@ async function escribir(tabla, fila, conflicto = '') {
 }
 
 async function misDatos() {
-  const [tareas, habitos, movs, dias, ingestas, entrenos, [perfil = {}], recetas, comidas] = await Promise.all([
+  const [tareas, habitos, movs, dias, ingestas, entrenos, [perfil = {}], recetas, comidas, cuentas, huchas] = await Promise.all([
     leer('tareas'), leer('habitos'), leer('movimientos', 'order=fecha'), leer('dias', 'order=fecha'),
     leer('ingestas'), leer('entrenos'), leer('perfil', 'limit=1'), leer('recetas', 'order=creado.desc'), leer('comidas', 'order=fecha'),
+    leer('cuentas').catch(() => []), leer('huchas').catch(() => []), // sin las tablas aún, sin ellas
   ]);
-  return { tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas };
+  return { tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas, cuentas, huchas };
 }
 
 // Lo que necesita ejecutarAcciones (js/jarvis-nucleo.js), igual que store.js en el navegador.

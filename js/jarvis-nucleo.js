@@ -2,14 +2,14 @@
 // qué sabe de ti (armarContexto) y cómo aplica lo que propone la IA (ejecutarAcciones).
 // Sin DOM ni red: cada lado pasa sus datos y su forma de guardar (`db`).
 import { sumarDias, lunesDe, diaSemana, euros, numero } from './util.js';
-import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion } from './calculos.js';
+import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion, saldo } from './calculos.js';
 
 // El recetario es lo que más pesa del contexto: solo va si se habla de comer (o del menú). Así cada
 // mensaje gasta menos de la cuota gratuita de la IA, que también cuenta palabras por minuto.
 const DE_COMIDA = /com[eií]|cen[ao]|desayun|merend|receta|men[uú]|plato|cocin|hambre|kcal|calor[ií]|dieta|planific/i;
 
 // datos: las filas del usuario. h: 'AAAA-MM-DD' de hoy; hora: 'HH:MM'; charla: lo último que se ha dicho.
-export function armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas }, { h, hora, charla = '' }) {
+export function armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos, perfil, recetas, comidas, cuentas = [], huchas = [] }, { h, hora, charla = '' }) {
   const mes = mesDe(h);
   const meses = resumenMeses(movs, mes, 6);
   const n = necesidades(perfil);
@@ -30,6 +30,9 @@ export function armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos,
       gastos_por_categoria: gastosPorCategoria(movs, mes),
       meses_anteriores: meses.slice(0, -1),
       categorias_usadas: [...new Set(movs.map(m => m.categoria))],
+      // La primera es la principal: lo que se apunta sin cuenta va ahí.
+      cuentas: cuentas.map((c, i) => ({ id: c.id, nombre: c.nombre, saldo: saldo(c, movs, cuentas), principal: i === 0 })),
+      huchas: huchas.map(({ nombre, objetivo, apartado, fecha }) => ({ nombre, objetivo: +objetivo, apartado: +apartado, fecha })),
       ultimos: movs.slice(-20).map(({ fecha, tipo, importe, categoria, concepto }) => ({ fecha, tipo, importe: +importe, categoria, concepto })),
     },
     salud: {
@@ -62,7 +65,7 @@ export async function ejecutarAcciones(acciones, db, h) {
     try {
       switch (a.tipo) {
         case 'gasto': case 'ingreso':
-          await db.guardarFila('movimientos', { fecha: a.fecha, tipo: a.tipo, importe: a.importe, categoria: a.categoria, concepto: a.concepto });
+          await db.guardarFila('movimientos', { fecha: a.fecha, tipo: a.tipo, importe: a.importe, categoria: a.categoria, concepto: a.concepto, ...(a.cuenta_id && { cuenta_id: a.cuenta_id }) });
           hechos.push(`${a.tipo === 'gasto' ? 'Gasto' : 'Ingreso'} de ${euros(a.importe)} en ${a.categoria}`);
           break;
         case 'tarea':

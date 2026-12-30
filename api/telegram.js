@@ -8,7 +8,8 @@ import { sb, guardarDesdeAtajo } from './atajo.js';
 import { preguntarJarvis } from './ia.js';
 import { mensajeError } from './importar.js';
 import { primerEnlace } from '../js/enlaces.js';
-import { armarContexto, ejecutarAcciones } from '../js/jarvis-nucleo.js';
+import { armarContexto, ejecutarAcciones, buenosDias } from '../js/jarvis-nucleo.js';
+import { avisosDinero } from '../js/calculos.js';
 
 const NECESARIAS = ['TELEGRAM_BOT_TOKEN', 'ATAJO_USER_ID', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'];
 const ZONA = () => process.env.TZ_ATAJO || 'Europe/Madrid';
@@ -87,6 +88,42 @@ async function responder(m, origen) {
   const ia = await preguntarJarvis({ mensaje: texto, historial, contexto });
   const { hechos } = await ejecutarAcciones(ia.acciones, db, h);
   return [ia.respuesta, ...hechos.map(x => `· ${x}`)].join('\n');
+}
+
+// Cada mañana (lo llama el cron, api/ping.js): el resumen del día, los avisos de dinero y, los
+// lunes, la copia de seguridad como archivo. Devuelve cuántas líneas ha mandado.
+export async function avisar() {
+  if (NECESARIAS.some(k => !process.env[k]) || !process.env.TELEGRAM_CHAT_ID) return 0;
+  const chat_id = process.env.TELEGRAM_CHAT_ID;
+  const h = new Date().toLocaleDateString('sv-SE', { timeZone: ZONA() });
+  const datos = await misDatos();
+  const dia = buenosDias(datos, h), dinero = avisosDinero(datos, h);
+  if (dia.length || dinero.length) {
+    await tg('sendMessage', { chat_id, text: [
+      `Buenos días${datos.perfil.nombre ? `, ${datos.perfil.nombre}` : ''}.`, ...dia,
+      ...(dinero.length ? ['', 'Dinero:', ...dinero.map(a => `· ${a}`)] : []),
+    ].join('\n').slice(0, 4000) });
+  }
+  if (new Date(`${h}T12:00:00`).getDay() === 1) await mandarCopia(chat_id, h);
+  return dia.length + dinero.length;
+}
+
+// La copia de seguridad, igual que «Descargar copia de seguridad» (se restaura desde Recetas).
+async function mandarCopia(chat_id, h) {
+  const opcional = t => leer(t).catch(() => []); // tablas nuevas que quizá aún no existen
+  const [recetas, comidas, [lista = {}], [perfil = {}], movimientos, tareas, habitos, dias, entrenos, ingestas, recurrentes, cuentas, huchas, metas] = await Promise.all([
+    leer('recetas'), leer('comidas', 'order=fecha'), leer('lista_compra', 'limit=1'), leer('perfil', 'limit=1'),
+    leer('movimientos', 'order=fecha'), leer('tareas'), leer('habitos'), leer('dias', 'order=fecha'), leer('entrenos'), leer('ingestas'),
+    leer('recurrentes'), opcional('cuentas'), opcional('huchas'), opcional('metas'),
+  ]);
+  const copia = { exportado: new Date().toISOString(), recetas, comidas, lista, perfil, movimientos, tareas, habitos, dias, entrenos, ingestas, recurrentes, cuentas, huchas, metas };
+  const fd = new FormData();
+  fd.append('chat_id', chat_id);
+  fd.append('caption', 'Copia de seguridad semanal de Órbita. Para volver a ella: Recetas → Restaurar copia.');
+  fd.append('document', new Blob([JSON.stringify(copia)], { type: 'application/json' }), `orbita-${h}.json`);
+  const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: 'POST', body: fd });
+  const j = await r.json();
+  if (!j.ok) throw new Error(`Telegram (sendDocument): ${j.description}`);
 }
 
 async function descargarFoto(fileId) {

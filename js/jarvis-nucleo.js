@@ -2,7 +2,7 @@
 // qué sabe de ti (armarContexto) y cómo aplica lo que propone la IA (ejecutarAcciones).
 // Sin DOM ni red: cada lado pasa sus datos y su forma de guardar (`db`).
 import { sumarDias, lunesDe, diaSemana, euros, numero } from './util.js';
-import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion, saldo } from './calculos.js';
+import { mesDe, resumenMeses, gastosPorCategoria, tocaHabito, racha, necesidades, limpiarAccion, saldo, siguienteTarea } from './calculos.js';
 
 // El recetario es lo que más pesa del contexto: solo va si se habla de comer (o del menú). Así cada
 // mensaje gasta menos de la cuota gratuita de la IA, que también cuenta palabras por minuto.
@@ -54,6 +54,24 @@ export function armarContexto({ tareas, habitos, movs, dias, ingestas, entrenos,
   };
 }
 
+// Resumen de buenos días (Telegram, cada mañana): lo de hoy en unas líneas. Vacío si no hay nada.
+export function buenosDias({ tareas, habitos, dias, perfil = {}, recetas, comidas }, h) {
+  const fuera = [];
+  const hoyT = tareas.filter(t => t.fecha === h && !t.hecha)
+    .sort((a, b) => Number(b.importante) - Number(a.importante) || (a.hora || '99').localeCompare(b.hora || '99'));
+  if (hoyT.length) fuera.push(`Hoy: ${hoyT.slice(0, 6).map(t => `${t.importante ? '★ ' : ''}${t.hora ? `${t.hora} ` : ''}${t.titulo}`).join(' · ')}${hoyT.length > 6 ? ` y ${hoyT.length - 6} más` : ''}.`);
+  const atrasadas = tareas.filter(t => t.fecha && t.fecha < h && !t.hecha).length;
+  if (atrasadas) fuera.push(`Tienes ${atrasadas} ${atrasadas === 1 ? 'tarea pendiente' : 'tareas pendientes'} de días anteriores.`);
+  const tocan = habitos.filter(x => tocaHabito(x, h));
+  if (tocan.length) fuera.push(`Hábitos: ${tocan.map(x => x.nombre).join(', ')}.`);
+  const titulo = new Map(recetas.map(r => [r.id, r.titulo]));
+  const menu = comidas.filter(c => c.fecha === h && titulo.has(c.receta_id)).map(c => `${c.momento}, ${titulo.get(c.receta_id)}`);
+  if (menu.length) fuera.push(`Menú: ${menu.join('; ')}.`);
+  const ayer = dias.find(d => d.fecha === sumarDias(h, -1));
+  if (ayer?.pasos != null) fuera.push(`Ayer caminaste ${numero(ayer.pasos)} pasos (tu objetivo: ${numero(perfil.objetivo_pasos ?? 10000)}).`);
+  return fuera;
+}
+
 // Ejecuta las acciones válidas y devuelve una frase por cada una (lo hecho o lo que falló).
 // db: { guardarFila(tabla, fila), filas(tabla), guardarDia(fecha, cambios), receta(id), addComida(comida) }
 export async function ejecutarAcciones(acciones, db, h) {
@@ -76,7 +94,9 @@ export async function ejecutarAcciones(acciones, db, h) {
           const t = (await db.filas('tareas')).find(x => x.id === a.id);
           if (!t) throw new Error('esa tarea ya no existe');
           await db.guardarFila('tareas', { ...t, hecha: true });
-          hechos.push(`Hecha: «${t.titulo}»`);
+          const otra = siguienteTarea(t, await db.filas('tareas'));
+          if (otra) await db.guardarFila('tareas', otra);
+          hechos.push(`Hecha: «${t.titulo}»${otra ? `; la siguiente, el ${otra.fecha.split('-').reverse().join('/')}` : ''}`);
           break;
         }
         case 'habito':

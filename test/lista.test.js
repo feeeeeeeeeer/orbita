@@ -88,3 +88,12 @@ test('con lo que tengo: primero las que más usan y menos les falta', async () =
   assert.deepEqual(conLoQueTengo([{ id: 't', ingredientes: ['1 tomate maduro'] }], 'tomates').map(x => x.id), ['t'], 'plural: «tomates» encuentra «tomate»');
   assert.deepEqual(conLoQueTengo(recetas, ''), []);
 });
+
+import { enDespensa } from '../js/lista.js';
+
+test('despensa: lo que ya tienes en casa sale de la lista', () => {
+  assert.equal(enDespensa('200 g de arroz', ['Arroz']), true);
+  assert.equal(enDespensa('2 tomates', ['tomates']), true);
+  assert.equal(enDespensa('1 cebolla', ['arroz', 'tomate']), false);
+  assert.equal(enDespensa('sal', ['']), false);
+});

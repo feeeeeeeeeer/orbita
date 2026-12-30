@@ -49,29 +49,6 @@ create table if not exists public.lista_compra (
   personas int   not null default 0 check (personas >= 0) -- 0 = cantidades tal cual vienen en cada receta
 );
 
--- Cuentas del banco: cada una con el saldo que tenía a una fecha. Lo apuntado sin cuenta es de la primera.
-create table if not exists public.cuentas (
-  id            uuid primary key default gen_random_uuid(),
-  user_id       uuid not null default auth.uid() references auth.users on delete cascade,
-  nombre        text not null,
-  saldo_inicial numeric(12, 2) not null default 0,   -- puede ser negativo (descubierto)
-  desde         date not null default current_date,  -- el saldo incluye todo lo de ese día
-  creado        timestamptz not null default now()
-);
--- Huchas: dinero apartado para un objetivo (viaje, colchón…), con fecha opcional para llegar.
-create table if not exists public.huchas (
-  id       uuid primary key default gen_random_uuid(),
-  user_id  uuid not null default auth.uid() references auth.users on delete cascade,
-  nombre   text not null,
-  objetivo numeric(12, 2) not null check (objetivo > 0),
-  apartado numeric(12, 2) not null default 0 check (apartado >= 0),
-  fecha    date,
-  creado   timestamptz not null default now()
-);
--- Al borrar una cuenta sus movimientos no se pierden: pasan a la primera cuenta.
-alter table public.movimientos add column if not exists cuenta_id uuid references public.cuentas on delete set null;
-alter table public.recurrentes add column if not exists cuenta_id uuid references public.cuentas on delete set null;
-
 -- ---------- Seguridad: cada fila solo es visible y editable por su dueño ----------
 alter table public.recetas enable row level security;
 alter table public.comidas enable row level security;
@@ -229,11 +206,57 @@ create table if not exists public.recurrentes (
   creado    timestamptz not null default now()
 );
 
+-- Cuentas del banco: cada una con el saldo que tenía a una fecha. Lo apuntado sin cuenta es de la primera.
+create table if not exists public.cuentas (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references auth.users on delete cascade,
+  nombre        text not null,
+  saldo_inicial numeric(12, 2) not null default 0,   -- puede ser negativo (descubierto)
+  desde         date not null default current_date,  -- el saldo incluye todo lo de ese día
+  creado        timestamptz not null default now()
+);
+-- Presupuesto por categoría: { "ocio": 150, … } euros al mes.
+alter table public.perfil add column if not exists presupuestos jsonb not null default '{}';
+
+-- Huchas: dinero apartado para un objetivo (viaje, colchón…), con fecha opcional para llegar.
+create table if not exists public.huchas (
+  id       uuid primary key default gen_random_uuid(),
+  user_id  uuid not null default auth.uid() references auth.users on delete cascade,
+  nombre   text not null,
+  objetivo numeric(12, 2) not null check (objetivo > 0),
+  apartado numeric(12, 2) not null default 0 check (apartado >= 0),
+  fecha    date,
+  creado   timestamptz not null default now()
+);
+-- Metas: algo grande («correr una media maratón») que junta tareas, hábitos y una hucha.
+create table if not exists public.metas (
+  id       uuid primary key default gen_random_uuid(),
+  user_id  uuid not null default auth.uid() references auth.users on delete cascade,
+  nombre   text not null,
+  fecha    date,
+  hucha_id uuid references public.huchas on delete set null,
+  creado   timestamptz not null default now()
+);
+alter table public.tareas  add column if not exists meta_id uuid references public.metas on delete set null;
+alter table public.habitos add column if not exists meta_id uuid references public.metas on delete set null;
+-- Tareas que se repiten: al completarla se crea la siguiente.
+alter table public.tareas  add column if not exists repetir text check (repetir in ('semana', 'mes', 'trimestre'));
+
+-- Peso al que quieres llegar (línea en el gráfico de peso).
+alter table public.perfil add column if not exists peso_objetivo numeric(5, 1) check (peso_objetivo > 0);
+
+-- Despensa: lo que tienes en casa. No sale en la lista de la compra y sirve para «con lo que tengo».
+alter table public.lista_compra add column if not exists despensa jsonb not null default '[]';
+
+-- Al borrar una cuenta sus movimientos no se pierden: pasan a la primera cuenta.
+alter table public.movimientos add column if not exists cuenta_id uuid references public.cuentas on delete set null;
+alter table public.recurrentes add column if not exists cuenta_id uuid references public.cuentas on delete set null;
+
 -- ---------- Seguridad: cada fila solo es visible y editable por su dueño ----------
 do $$
 declare t text;
 begin
-  foreach t in array array['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'perfil', 'recurrentes', 'cuentas', 'huchas'] loop
+  foreach t in array array['movimientos', 'tareas', 'habitos', 'dias', 'entrenos', 'ingestas', 'perfil', 'recurrentes', 'cuentas', 'huchas', 'metas'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "cada uno lo suyo" on public.%I', t);
     execute format('create policy "cada uno lo suyo" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);

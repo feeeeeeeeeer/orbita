@@ -1,9 +1,10 @@
 // Service worker: guarda la app para que abra rápido y también sin conexión.
 // Red primero (así siempre ves la última versión) y, si no hay red, lo último guardado.
 // Las recetas en sí las guarda js/store.js en el navegador.
-const CACHE = 'orbita-v1';
+const CACHE = 'orbita-v2';
 const BASICO = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/lista.js', 'js/enlaces.js', 'js/config.js',
-  'js/util.js', 'js/calculos.js', 'js/vida.js', 'js/jarvis.js',
+  'js/util.js', 'js/calculos.js', 'js/vida.js', 'js/vida-comun.js', 'js/dinero.js', 'js/dia.js', 'js/salud.js',
+  'js/jarvis.js', 'js/jarvis-nucleo.js', 'js/revision.js', 'js/buscar.js',
   'img/icon.svg', 'img/icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {

@@ -107,6 +107,12 @@ export function juntarIngredientes(ingredientes) {
 const BASICOS = /\b(sal|aceite|agua|pimienta|azucar|vinagre|harina|oregano|perejil)\b/;
 const raiz = p => p.replace(/(es|s)$/, '');
 
+// Despensa: ¿este ingrediente de la lista ya lo tienes en casa? «200 g de arroz» con «arroz» → sí.
+export const enDespensa = (texto, despensa) => {
+  const t = normalizar(texto);
+  return despensa.some(d => { const r = raiz(normalizar(d)); return r.length > 1 && t.includes(r); });
+};
+
 export function conLoQueTengo(recetas, texto) {
   const tengo = [...new Set(texto.split(/,|\by\b|\n/).map(normalizar).filter(p => p.length > 1).map(raiz))];
   if (!tengo.length) return [];

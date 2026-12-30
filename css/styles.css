@@ -1058,3 +1058,38 @@ html, body { overflow-x: clip; }
   .oj-fondo::before, .oj-msg, .oj-vacio, .oj-micro[aria-pressed="true"] { animation: none !important; }
   .oj, .oj-lateral, .oj-sistema { transition: none !important; }
 }
+
+/* ---------- búsqueda global (Ctrl/⌘ + K) ---------- */
+.nav__buscar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--text-2); cursor: pointer; }
+.nav__buscar:hover { color: var(--text); background: var(--bg-alt); }
+.buscador {
+  width: min(640px, calc(100vw - 32px)); max-height: min(70vh, 560px); margin: 12vh auto auto; padding: 14px;
+  border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+}
+.buscador::backdrop { background: rgba(0, 0, 0, .35); backdrop-filter: blur(4px); }
+.buscador .search { width: 100%; margin: 0; }
+.buscador__res { list-style: none; margin: 10px 0 0; padding: 0; overflow-y: auto; max-height: calc(min(70vh, 560px) - 110px); }
+.buscador__res a { display: grid; grid-template-columns: 76px 1fr; column-gap: 10px; padding: 9px 10px; border-radius: 12px; color: var(--text); text-decoration: none; }
+.buscador__res a small { grid-column: 2; font-size: 13px; color: var(--text-2); }
+.buscador__res [aria-selected="true"] a, .buscador__res a:hover { background: var(--bg-alt); }
+.buscador__tipo { grid-row: span 2; font-size: 12px; color: var(--text-2); padding-top: 2px; }
+.buscador__vacio, .buscador__ayuda { padding: 10px; font-size: 13px; color: var(--text-2); }
+.buscador__ayuda { margin: 4px 0 0; padding-bottom: 0; }
+
+/* ---------- tareas que se repiten, metas, despensa, revisión ---------- */
+.alta--tarea { flex-wrap: wrap; }
+.alta--tarea select { flex: 0 1 auto; }
+.tarea__repite { margin-left: 6px; color: var(--text-2); font-size: 13px; }
+.lista .ingredientes li { display: flex; align-items: center; gap: 10px; }
+.lista .ingredientes li label { flex: 1; }
+.lista__casa { margin-top: 14px; color: var(--text-2); }
+.lista__casa ul { margin: 8px 0 0; padding-left: 20px; }
+.lista__pago { margin-top: 20px; }
+.opinion p + p, .opinion ul { margin-top: 10px; }
+
+/* ---------- línea: tendencia y objetivo ---------- */
+.linea__plot polyline.linea__dia { stroke: color-mix(in srgb, var(--blue) 35%, transparent); stroke-width: 1.5; }
+.linea__plot polyline.linea__media { stroke: var(--blue); stroke-width: 2.5; }
+.linea__meta { stroke: var(--sana); stroke-width: 1.5; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.linea__etiqueta { position: absolute; right: 0; transform: translateY(-120%); font-size: 12px; color: var(--sana); }
+#ejProgreso { margin: 6px 0 12px; }

@@ -74,7 +74,7 @@ export function subidas(movimientos, mes) {
       const antes = porMes.get(`${sumarMeses(mes, -i)}|${clave(m)}`);
       if (!antes) continue;
       if (antes.length === 1 && Number(m.importe) > Number(antes[0].importe)) {
-        fuera.push({ concepto: m.concepto, antes: Number(antes[0].importe), ahora: Number(m.importe), subida: redondear(m.importe - antes[0].importe) });
+        fuera.push({ concepto: m.concepto, fecha: m.fecha, antes: Number(antes[0].importe), ahora: Number(m.importe), subida: redondear(m.importe - antes[0].importe) });
       }
       break;
     }
@@ -149,6 +149,136 @@ export function ritmoHucha({ objetivo, apartado, fecha }, hoy) {
 export const serieDePeso = (dias, hoy, n = 180) => dias
   .filter(d => d.peso != null && d.fecha <= hoy && d.fecha > sumarDias(hoy, -n))
   .sort((a, b) => a.fecha.localeCompare(b.fecha)).map(d => ({ fecha: d.fecha, peso: Number(d.peso) }));
+
+// Avisos de dinero para Telegram (el cron de cada mañana). Sin estado: cada aviso sale una sola vez
+// porque mira solo lo que pasó AYER (el día que se cruzó el presupuesto, el cobro que subió…).
+// Lunes: resumen de la semana pasada. Día 1: lo que toca apartar este mes para cada hucha.
+export function avisosDinero({ movs, perfil = {}, huchas = [] }, hoy) {
+  const ayer = sumarDias(hoy, -1), antes = sumarDias(hoy, -2), mes = mesDe(ayer);
+  const gasto = (hasta, cat) => redondear(movs.filter(m => m.tipo === 'gasto' && !esTransferencia(m) && mesDe(m.fecha) === mes
+    && m.fecha <= hasta && (!cat || m.categoria === cat)).reduce((s, m) => s + Number(m.importe), 0));
+  const eur = n => `${n.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} €`;
+  const fuera = [];
+  // Si ayer era el día 1, "antes" es del mes anterior: no se gastaba nada de este mes, bien.
+  const cruza = (tope, cat) => tope > 0 && gasto(ayer, cat) > tope && (mesDe(antes) !== mes || gasto(antes, cat) <= tope);
+  if (cruza(Number(perfil.presupuesto))) fuera.push(`Te has pasado del presupuesto del mes: llevas ${eur(gasto(ayer))} de ${eur(Number(perfil.presupuesto))}.`);
+  for (const [cat, tope] of Object.entries(perfil.presupuestos ?? {})) {
+    if (cruza(Number(tope), cat)) fuera.push(`Te has pasado en ${cat}: ${eur(gasto(ayer, cat))} de ${eur(Number(tope))} este mes.`);
+  }
+  for (const x of subidas(movs, mes).filter(x => x.fecha === ayer)) fuera.push(`${x.concepto} ha subido: de ${eur(x.antes)} a ${eur(x.ahora)}.`);
+  if (aFecha(hoy).getDay() === 1) {
+    const semana = movs.filter(m => m.tipo === 'gasto' && !esTransferencia(m) && m.fecha >= sumarDias(hoy, -7) && m.fecha <= ayer);
+    if (semana.length) {
+      const total = semana.reduce((s, m) => s + Number(m.importe), 0);
+      const hormiga = semana.filter(m => Number(m.importe) <= 10).reduce((s, m) => s + Number(m.importe), 0);
+      const porCat = new Map();
+      for (const m of semana) porCat.set(m.categoria, (porCat.get(m.categoria) ?? 0) + Number(m.importe));
+      const top = [...porCat].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, v]) => `${c} ${eur(redondear(v))}`).join(', ');
+      fuera.push(`La semana pasada gastaste ${eur(redondear(total))}${hormiga ? ` (${eur(redondear(hormiga))} en gastos pequeños)` : ''}. Lo que más: ${top}.`);
+    }
+  }
+  if (hoy.endsWith('-01')) {
+    for (const x of huchas) {
+      const r = ritmoHucha(x, hoy);
+      if (r) fuera.push(`Este mes toca apartar ${eur(r.alMes)} para «${x.nombre}».`);
+    }
+  }
+  return fuera;
+}
+
+/* ---------- tareas que se repiten y metas ---------- */
+
+export const REPETIR = { semana: 'Cada semana', mes: 'Cada mes', trimestre: 'Cada 3 meses' };
+
+// Fecha de la siguiente vez. En meses, mismo día o el último del mes (31 de enero → 28 de febrero).
+export function siguienteFecha(fecha, repetir) {
+  if (repetir === 'semana') return sumarDias(fecha, 7);
+  const n = { mes: 1, trimestre: 3 }[repetir];
+  if (!n) return null;
+  const mes = sumarMeses(mesDe(fecha), n);
+  const [a, m] = mes.split('-').map(Number);
+  return `${mes}-${String(Math.min(+fecha.slice(8), new Date(a, m, 0).getDate())).padStart(2, '0')}`;
+}
+
+// Al completar una tarea que se repite, la siguiente (o null si no se repite o ya existe).
+export function siguienteTarea(t, tareas) {
+  const fecha = t.fecha && siguienteFecha(t.fecha, t.repetir);
+  if (!fecha || tareas.some(x => x.titulo === t.titulo && x.fecha === fecha)) return null;
+  const { titulo, hora, importante, repetir, meta_id } = t;
+  return { titulo, hora, importante, repetir, fecha, ...(meta_id && { meta_id }) };
+}
+
+// Progreso de una meta: sus tareas hechas, el cumplimiento de sus hábitos y su hucha. Total: la media.
+export function progresoMeta(meta, { tareas, habitos, huchas }, hoy) {
+  const ts = tareas.filter(t => t.meta_id === meta.id);
+  const pcts = habitos.filter(x => x.meta_id === meta.id).map(x => cumplimiento(x, hoy)).filter(p => p != null);
+  const hucha = huchas.find(x => x.id === meta.hucha_id);
+  const partes = [
+    ts.length ? ts.filter(t => t.hecha).length / ts.length : null,
+    pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length / 100 : null,
+    hucha ? Math.min(1, Number(hucha.apartado) / Number(hucha.objetivo)) : null,
+  ].filter(p => p != null);
+  return {
+    tareas: { hechas: ts.filter(t => t.hecha).length, total: ts.length },
+    habitos: pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null,
+    hucha: hucha ? { apartado: Number(hucha.apartado), objetivo: Number(hucha.objetivo) } : null,
+    total: partes.length ? Math.round((partes.reduce((a, b) => a + b, 0) / partes.length) * 100) : 0,
+  };
+}
+
+// Media de los últimos `dias` días en cada punto: el peso diario baila (agua, sal), la media no.
+export const mediaMovil = (puntos, dias = 7) => puntos.map(p => {
+  const ventana = puntos.filter(x => x.fecha <= p.fecha && x.fecha > sumarDias(p.fecha, -dias));
+  return { fecha: p.fecha, valor: redondear(ventana.reduce((s, x) => s + x.valor, 0) / ventana.length) };
+});
+
+// Entreno: los kilos máximos de un ejercicio cada día que lo hiciste (sin distinguir mayúsculas).
+export function marcasEjercicio(entrenos, nombre) {
+  const n = nombre.trim().toLowerCase(), max = new Map();
+  for (const e of entrenos) {
+    if (e.ejercicio.trim().toLowerCase() !== n || !(Number(e.kg) > 0)) continue;
+    max.set(e.fecha, Math.max(max.get(e.fecha) ?? 0, Number(e.kg)));
+  }
+  return [...max].sort((a, b) => a[0].localeCompare(b[0])).map(([fecha, valor]) => ({ fecha, valor }));
+}
+// ¿Es récord? Más kilos que nunca en ese ejercicio (y no es la primera vez).
+export const esRecord = (entrenos, nombre, kg) => {
+  const m = marcasEjercicio(entrenos, nombre);
+  return m.length > 0 && Number(kg) > Math.max(...m.map(x => x.valor));
+};
+
+// Revisión semanal: la semana que empieza en `lunes`, contada hasta `hoy` (los días que aún no han llegado no cuentan).
+export function resumenSemana({ movs, habitos, dias, entrenos, tareas, comidas, perfil = {} }, lunes, hoy) {
+  const fin = sumarDias(lunes, 6), hasta = fin < hoy ? fin : hoy;
+  const enSemana = (f, desde = lunes, a = fin) => f >= desde && f <= a;
+  const gastoEntre = (desde, a) => redondear(movs.filter(m => m.tipo === 'gasto' && !esTransferencia(m) && enSemana(m.fecha, desde, a))
+    .reduce((s, m) => s + Number(m.importe), 0));
+  const porCat = new Map();
+  for (const m of movs) if (m.tipo === 'gasto' && !esTransferencia(m) && enSemana(m.fecha)) porCat.set(m.categoria, (porCat.get(m.categoria) ?? 0) + Number(m.importe));
+  let tocaban = 0, hechos = 0;
+  for (let d = lunes; d <= hasta; d = sumarDias(d, 1)) {
+    for (const x of habitos) {
+      if (!tocaHabito(x, d) || String(x.creado ?? '').slice(0, 10) > d) continue;
+      tocaban++;
+      if (x.hechos?.includes(d)) hechos++;
+    }
+  }
+  const conPasos = dias.filter(d => enSemana(d.fecha) && d.pasos != null);
+  const objetivo = perfil.objetivo_pasos ?? 10000;
+  const pesos = dias.filter(d => enSemana(d.fecha) && d.peso != null).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const ts = tareas.filter(t => t.fecha && enSemana(t.fecha));
+  return {
+    gastos: gastoEntre(lunes, fin), gastos_semana_anterior: gastoEntre(sumarDias(lunes, -7), sumarDias(lunes, -1)),
+    categorias: [...porCat].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([categoria, total]) => ({ categoria, total: redondear(total) })),
+    habitos: tocaban ? Math.round((hechos / tocaban) * 100) : null,
+    pasos_media: conPasos.length ? Math.round(conPasos.reduce((s, d) => s + d.pasos, 0) / conPasos.length) : null,
+    dias_objetivo_pasos: conPasos.filter(d => d.pasos >= objetivo).length,
+    peso: pesos.length ? { desde: Number(pesos[0].peso), hasta: Number(pesos.at(-1).peso) } : null,
+    dias_entreno: new Set(entrenos.filter(e => enSemana(e.fecha)).map(e => e.fecha)).size,
+    tareas: { hechas: ts.filter(t => t.hecha).length, total: ts.length },
+    cocinadas: comidas.filter(c => c.hecha && enSemana(c.fecha)).length,
+  };
+}
 
 /* ---------- hábitos ---------- */
 

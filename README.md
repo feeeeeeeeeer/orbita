@@ -7,12 +7,15 @@ El diseño está inspirado en las páginas de producto de Apple: tipografía gra
 ## Panel de vida
 
 - **Hoy** (`#/`): saludo, «las 3 de hoy» (tareas marcadas con ★), agenda, hábitos del día, dinero del mes con presupuesto, pasos y calorías, lo que hay en la mesa según la semana de cocina, ánimo, sueño, peso y un diario.
-- **Dinero** (`#/dinero`): **cuentas** (una ventana por banco o tarjeta, o «Todas» juntas) con su **saldo**, que parte de lo que tienes hoy y se calcula solo, **transferencias** entre ellas (cambian los saldos, no cuentan como gasto ni ingreso: es la categoría «transferencia») y **huchas** para apartar dinero con objetivo y fecha; apuntas ingresos y gastos con categoría, y los **fijos** (alquiler, nómina, suscripciones) se apuntan solos cada mes. **Importar extracto**: subes el CSV, Excel o PDF del banco, la IA saca los movimientos y les pone categoría, lo ya apuntado no se repite y las categorías que corrijas (al importar o en la lista de movimientos) se recuerdan. Jarvis sabe el saldo de cada cuenta y apunta en la que le digas. Ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, **tu próximo mes** (los fijos que vienen y lo que queda libre), los **gastos hormiga** (lo pequeño que se repite, a un año), los cobros que **han subido**, **¿y si lo recortas?** (marca y te dice cuánto ahorrarías al año), los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
+- **Dinero** (`#/dinero`), en cuatro pestañas (Resumen, Movimientos con **buscador** en todos los meses, Cuentas y huchas, Importar) y con **presupuesto por categoría**: **cuentas** (una ventana por banco o tarjeta, o «Todas» juntas) con su **saldo**, que parte de lo que tienes hoy y se calcula solo, **transferencias** entre ellas (cambian los saldos, no cuentan como gasto ni ingreso: es la categoría «transferencia») y **huchas** para apartar dinero con objetivo y fecha; apuntas ingresos y gastos con categoría, y los **fijos** (alquiler, nómina, suscripciones) se apuntan solos cada mes. **Importar extracto**: subes el CSV, Excel o PDF del banco, la IA saca los movimientos y les pone categoría, lo ya apuntado no se repite y las categorías que corrijas (al importar o en la lista de movimientos) se recuerdan. Jarvis sabe el saldo de cada cuenta y apunta en la que le digas. Ves ingresos, gastos, ahorro neto y tasa de ahorro del mes, **tu próximo mes** (los fijos que vienen y lo que queda libre), los **gastos hormiga** (lo pequeño que se repite, a un año), los cobros que **han subido**, **¿y si lo recortas?** (marca y te dice cuánto ahorrarías al año), los gráficos de **ingresos y gastos** y de **ahorro neto mensual** de los últimos 6 meses, los gastos por categoría y un presupuesto mensual.
 - **Día** (`#/dia`): plan del día con horas, bandeja de «algún día», pendientes de días anteriores (un botón los pasa a hoy) y **hábitos agrupados en rutinas** (mañana, tarde, noche) con días de la semana, rachas, % de cumplimiento y un mapa de calor de 12 semanas.
 - **Salud** (`#/salud`): pasos con objetivo y gráfico de 14 días, sueño y peso (con su gráfico de los últimos 6 meses); **comidas con calorías y proteína calculadas por la IA** (o apuntar con un toque lo planificado en la semana); entreno con ejercicios, series, reps y kilos.
 - **Mi rutina**: con tu altura, peso, edad, días de gimnasio, minutos, objetivo, nivel, material y lesiones calcula tus kcal y proteína (Mifflin-St Jeor) y la IA diseña una **rutina por días**. Desde «Entreno» la sigues ejercicio a ejercicio y ves lo que levantaste la última vez.
 - **Jarvis** (`#/jarvis`, el botón azul o Ctrl/⌘ + J): chat con **voz** (dictado y lectura en voz alta, en navegadores que lo soportan). Le llega un resumen de todos tus datos y puede **apuntar gastos e ingresos, crear y completar tareas, crear y marcar hábitos, apuntar pasos, comidas y ejercicios, planificar recetas y llevarte a una página**. También responde «¿cómo voy de dinero?», «organízame el día» o «¿qué ceno?». Puedes pegarle un extracto del banco y que apunte los movimientos.
-- **Cocina** (`#/cocina`): el recetario de siempre, con su submenú (Recetas, Semana, Lista, Añadir).
+- **Cocina** (`#/cocina`): el recetario de siempre, con su submenú (Recetas, Semana, Lista, Añadir). La lista de la compra tiene **despensa** («En casa»: lo que ya tienes no sale en la lista y sirve para «Qué cocino con lo que tengo») y **He pagado la compra**, que la apunta en Dinero como súper.
+- **Revisión de la semana** (`#/revision`, enlace en Hoy): gastos frente a la semana anterior, hábitos, pasos, peso, entrenos, tareas y comidas cocinadas, y un comentario de Jarvis si se lo pides.
+- **Búsqueda global** (la lupa o Ctrl/⌘ + K): recetas, tareas, hábitos, metas, movimientos y páginas desde cualquier sitio.
+- **Día**, además: **tareas que se repiten** (cada semana, mes o 3 meses: al completarla se crea la siguiente) y **metas** que juntan tareas, hábitos y una hucha con su progreso. **Salud**, además: **progreso del entreno** (kilos máximos por ejercicio y aviso de récord) y el peso con su **media de 7 días** y tu **peso objetivo**.
 
 Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acciones, el navegador las valida una a una (`limpiarAccion` en `js/calculos.js`: tipos, rangos, fechas e ids) y las guarda con tu sesión, como si lo hicieras a mano. La conversación se queda en el navegador.
 
@@ -64,10 +67,17 @@ Jarvis no escribe nada por su cuenta en el servidor: la IA solo **propone** acci
 ## Estructura
 
 ```
-index.html            Página única (router por hash: #/, #/dinero, #/dia, #/salud, #/jarvis, #/cocina, #/explorar, #/semana, #/lista, #/receta/:id, #/nueva)
+index.html            Página única (router por hash: #/, #/dinero, #/dia, #/salud, #/revision, #/jarvis, #/cocina, #/explorar, #/semana, #/lista, #/receta/:id, #/nueva)
 css/styles.css        Todo el diseño
 js/app.js             Vistas del recetario y navegación
-js/vida.js            Panel de vida: Hoy, Dinero, Día y Salud (con los gráficos)
+js/vida.js            Panel de vida: Hoy (y reexporta Dinero, Día y Salud)
+js/vida-comun.js      Lo que comparten: pintar, gráficos, tareas y hábitos
+js/dinero.js          Dinero: cuentas, movimientos, fijos, huchas, presupuestos, extractos
+js/dia.js             Día: tareas, bandeja, metas, hábitos y rutinas
+js/salud.js           Salud: pasos, peso, comidas, entreno y rutina
+js/revision.js        Revisión de la semana
+js/buscar.js          Búsqueda global (Ctrl/⌘ + K)
+js/jarvis-nucleo.js   Lo que sabe Jarvis y cómo aplica sus acciones (web y Telegram) y el resumen de buenos días
 js/jarvis.js          Jarvis: chat, voz, contexto que se le envía y ejecución de sus acciones
 js/calculos.js        Cálculos sin red: resúmenes de dinero, rachas, calorías y validación de acciones
 js/util.js            Utilidades compartidas (escapar HTML, fechas, euros)
@@ -80,10 +90,12 @@ sw.js                 Service worker: guarda la app para abrirla sin conexión
 api/ia.js             Función serverless: Jarvis, rutina de gimnasio y calorías con IA
 api/importar.js       Función serverless: enlace / vídeo / texto → receta con IA
 api/atajo.js          Atajo de iPhone: sube el vídeo a Supabase e importa y guarda la receta sin abrir la web
-api/ping.js           Lo llama un cron cada día para que Supabase no pause el proyecto
+api/ping.js           Lo llama un cron cada día: que Supabase no pause el proyecto, y el resumen, los avisos y la copia por Telegram
+api/telegram.js       Bot de Telegram: Jarvis por chat
 vercel.json           Tiempo máximo de la importación (300 s) y el cron
 supabase/schema.sql   Tablas, políticas de seguridad y buckets de fotos y vídeos
 test/                 Pruebas (npm test)
+scripts/probar-pantallas.mjs  Recorre las páginas en Chrome y falla si alguna da error (npm run test:pantallas)
 dev.js                Servidor local sin dependencias (npm run dev)
 ```
 
@@ -92,7 +104,7 @@ dev.js                Servidor local sin dependencias (npm run dev)
 ### 1. Supabase
 
 1. Crea un proyecto en https://supabase.com (plan gratuito).
-2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas`, `perfil`, `recurrentes`, `cuentas` y `huchas`).
+2. **SQL Editor → New query**: pega `supabase/schema.sql` y pulsa *Run*. Se puede volver a ejecutar: si ya tenías la base de datos, añade lo nuevo sin tocar lo que hay (así se crean las tablas del panel de vida: `movimientos`, `tareas`, `habitos`, `dias`, `entrenos`, `ingestas`, `perfil`, `recurrentes`, `cuentas`, `huchas` y `metas`, y las columnas nuevas de tareas, hábitos, perfil y lista).
 3. **Authentication → Users → Add user**: crea tu usuario con correo y contraseña (si ya lo tienes, sáltatelo).
 4. **Authentication → Sign In / Providers**: desactiva **Allow new users to sign up**. Así nadie más puede crearse una cuenta.
 5. **Project Settings → API**: copia *Project URL* y *anon public key* en `js/config.js` y en `.env`.
@@ -164,6 +176,7 @@ Escríbele al bot como a Jarvis: «he gastado 15 € en una comida», «hoy he c
 2. En Telegram habla con **@BotFather** → `/newbot`, elige nombre y copia el token en `TELEGRAM_BOT_TOKEN` (Vercel).
 3. Despliega y abre una vez `https://TU-WEB/api/telegram` en el navegador: conecta el bot con la web.
 4. Escríbele al bot: te contesta con tu número de chat. Ponlo en `TELEGRAM_CHAT_ID`, vuelve a desplegar y listo. Solo te hará caso a ti.
+5. Opcional, **cada mañana**: pon un `CRON_SECRET` (cualquier contraseña larga) en Vercel. El bot te manda el **resumen del día** (tareas, pendientes, hábitos, menú y pasos de ayer) y los avisos de dinero (si ayer te pasaste del presupuesto, total o de una categoría, o te subió un cobro; los lunes, el resumen de la semana; el día 1, lo que toca apartar para cada hucha). Los lunes, además, la **copia de seguridad** como archivo (se restaura desde Recetas → Restaurar copia).
 
 ## Ideas para seguir
 

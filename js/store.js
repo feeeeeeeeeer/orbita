@@ -106,10 +106,10 @@ export async function removeComida(id) {
 /* ---------- Lista de la compra (una fila por usuario, igual en todos los dispositivos) ---------- */
 // { extras: [ids de recetas sueltas], marcados: { lunes: [claves tachadas] }, personas: 0 = lo de cada receta }
 
-const LISTA_VACIA = { extras: [], marcados: {}, personas: 0 };
+const LISTA_VACIA = { extras: [], marcados: {}, personas: 0, despensa: [] };
 
 export async function getLista() {
-  const fila = await leer(sb.from('lista_compra').select('extras, marcados, personas').maybeSingle(), 'lista', () => copia('lista'));
+  const fila = await leer(sb.from('lista_compra').select('*').maybeSingle(), 'lista', () => copia('lista'));
   return { ...LISTA_VACIA, ...fila };
 }
 
@@ -245,7 +245,7 @@ export async function copiaDeSeguridad() {
 }
 
 // Tablas nuevas: si aún no se ha ejecutado supabase/schema.sql, no existen y se siguen sin ellas.
-const OPCIONALES = ['cuentas', 'huchas'];
+const OPCIONALES = ['cuentas', 'huchas', 'metas']; // en este orden: las metas apuntan a huchas
 
 // Restaura una copia de seguridad: vuelve a escribir cada fila de la copia (si existe se sobrescribe
 // con la versión de la copia; si se borró, vuelve). Lo creado después de la copia no se toca.

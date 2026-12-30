@@ -1,13 +1,16 @@
 import * as store from './store.js';
 import { MOMENTOS, TIPOS } from './store.js';
-import { juntarIngredientes, escalar, conLoQueTengo } from './lista.js';
+import { juntarIngredientes, escalar, conLoQueTengo, enDespensa, leerIngrediente } from './lista.js';
 import { videoEmbed, claveEnlace, primerEnlace } from './enlaces.js';
-import { esc, cap, normalizarTexto, toast, momentoAhora, aFecha, hoy, sumarDias, lunesDe, fechaCorta, diaSemana, numero } from './util.js';
+import { esc, cap, normalizarTexto, toast, momentoAhora, aFecha, hoy, sumarDias, lunesDe, fechaCorta, diaSemana, numero, euros } from './util.js';
 import * as vida from './vida.js';
 import * as jarvis from './jarvis.js';
+import { vistaRevision } from './revision.js';
+import * as buscador from './buscar.js';
 
 const $app = document.getElementById('app');
 const $auth = document.getElementById('authBtn');
+document.getElementById('buscarBtn').addEventListener('click', () => buscador.abrir());
 let usuario = null;
 
 /* ---------- utilidades ---------- */
@@ -778,7 +781,14 @@ async function rellenarHuecos(dias, recetas, plan) {
 async function vistaLista(q) {
   const lunes = semanaValida(q.get('d'));
   const h = hoy();
-  const [recetas, plan, lista] = await Promise.all([store.list(), store.comidas(lunes, sumarDias(lunes, 6)), store.getLista()]);
+  const [recetas, plan, lista, movs, cuentas] = await Promise.all([
+    store.list(), store.comidas(lunes, sumarDias(lunes, 6)), store.getLista(),
+    store.filas('movimientos', 'fecha').catch(() => []), store.filas('cuentas').catch(() => []),
+  ]);
+  // Lo que cuesta comer: lo apuntado en «súper» esta semana (desde aquí con «He pagado», o a mano).
+  const superSemana = movs.filter(m => m.tipo === 'gasto' && m.categoria === 'súper' && m.fecha >= lunes && m.fecha <= sumarDias(lunes, 6))
+    .reduce((s, m) => s + Number(m.importe), 0);
+  const despensa = lista.despensa ?? [];
   const porId = new Map(recetas.map(r => [r.id, r]));
   // Lo planificado que aún no has cocinado, más las recetas sueltas.
   const planificadas = plan.filter(c => !c.hecha && c.fecha >= h && porId.has(c.receta_id)).map(c => porId.get(c.receta_id));
@@ -787,7 +797,9 @@ async function vistaLista(q) {
   // 0 = cantidades tal cual vienen en cada receta; N = cada comida escalada a N personas.
   const personas = lista.personas;
   const factor = r => (personas && r.raciones ? personas / r.raciones : 1);
-  const items = juntarIngredientes(incluidas.flatMap(r => r.ingredientes.map(texto => ({ texto, receta: r.titulo, factor: factor(r) }))));
+  const todos = juntarIngredientes(incluidas.flatMap(r => r.ingredientes.map(texto => ({ texto, receta: r.titulo, factor: factor(r) }))));
+  const items = todos.filter(it => !enDespensa(it.texto, despensa));
+  const enCasa = todos.filter(it => enDespensa(it.texto, despensa));
 
   const marcados = new Set(lista.marcados[lunes] ?? []);
   const resumen = [...new Set(planificadas)];
@@ -826,18 +838,72 @@ async function vistaLista(q) {
       <div class="ingredientes">
         <ul>${items.map(it => `
           <li><label><input type="checkbox" data-clave="${esc(it.clave)}" ${marcados.has(it.clave) ? 'checked' : ''}>
-            <span>${esc(it.texto)}${it.recetas.length > 1 ? ` <small>${it.recetas.length} recetas</small>` : ''}</span></label></li>`).join('')}
+            <span>${esc(it.texto)}${it.recetas.length > 1 ? ` <small>${it.recetas.length} recetas</small>` : ''}</span></label>
+            <button type="button" class="btn-texto" data-lo-tengo="${esc(leerIngrediente(it.texto)?.nombre ?? it.texto)}">Lo tengo</button></li>`).join('')}
         </ul>
+        ${enCasa.length ? `<details class="lista__casa"><summary>Ya lo tienes en casa (${enCasa.length})</summary>
+          <ul>${enCasa.map(it => `<li>${esc(it.texto)}</li>`).join('')}</ul></details>` : ''}
       </div>
       <div class="form__acciones">
         <button class="btn btn--primary" type="button" id="copiar">Copiar lo que falta</button>
-      </div>` : `
+      </div>
+      <form class="bloque lista__pago" id="fPago">
+        <h2>He pagado la compra</h2>
+        <p class="bloque__sub">Se apunta en Dinero como «súper». ${superSemana ? `Esta semana llevas ${euros(superSemana)} en súper.` : ''}</p>
+        <div class="alta">
+          <input name="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="0,00" aria-label="Importe de la compra">
+          ${cuentas.length ? `<select name="cuenta_id" aria-label="Cuenta">${cuentas.map(c => `<option value="${esc(c.id)}">${esc(c.nombre)}</option>`).join('')}</select>` : ''}
+          <button class="btn btn--secondary" type="submit">Apuntar</button>
+        </div>
+      </form>` : `
       <div class="empty">
         <h2>No hay nada que comprar.</h2>
         <p>Planifica comidas en la semana o pulsa «Añadir a la lista» en cualquier receta.</p>
         <a class="btn btn--primary" href="#/semana?d=${lunes}">Ir a la semana</a>
       </div>`}
+    </section>
+
+    <section class="wrap wrap--narrow">
+      <form class="bloque" id="fDespensa">
+        <h2>En casa</h2>
+        <p class="bloque__sub">Lo que ya tienes: no sale en la lista y sirve para «Qué cocino con lo que tengo».</p>
+        ${despensa.length ? `<div class="chips">${despensa.map((d, i) => `
+          <span class="chip chip--quitable">${esc(d)}<button type="button" data-quitar-despensa="${i}" aria-label="Quitar ${esc(d)}">×</button></span>`).join('')}</div>` : ''}
+        <div class="alta">
+          <input name="cosas" required placeholder="arroz, aceite, huevos…" aria-label="Lo que tienes en casa" autocomplete="off">
+          <button class="btn btn--secondary" type="submit">Añadir</button>
+        </div>
+        ${despensa.length ? `<a class="link-more" href="#/explorar?tengo=${encodeURIComponent(despensa.join(', '))}">Qué cocino con esto</a>` : ''}
+      </form>
     </section>`;
+
+  const guardarDespensa = async nueva => {
+    await store.saveLista({ despensa: [...new Set(nueva.map(d => d.trim().toLowerCase()).filter(Boolean))] });
+    vistaLista(q);
+  };
+  document.getElementById('fDespensa').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await guardarDespensa([...despensa, ...e.target.cosas.value.split(',')]); } catch (err) { toast(`No se ha guardado: ${err.message}`); }
+  });
+  // Cada botón lleva su evento (como el resto de esta vista): $app sobrevive entre vistas y acumularía.
+  $app.querySelectorAll('[data-lo-tengo], [data-quitar-despensa]').forEach(b => b.addEventListener('click', async () => {
+    try {
+      if (b.dataset.loTengo) await guardarDespensa([...despensa, b.dataset.loTengo]);
+      else await guardarDespensa(despensa.filter((_, i) => i !== Number(b.dataset.quitarDespensa)));
+    } catch (err) { toast(`No se ha guardado: ${err.message}`); }
+  }));
+  document.getElementById('fPago')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    try {
+      await store.guardarFila('movimientos', {
+        tipo: 'gasto', importe: Math.round(+d.importe * 100) / 100, fecha: h, categoria: 'súper', concepto: 'Compra de la semana',
+        ...(d.cuenta_id && { cuenta_id: d.cuenta_id }),
+      });
+      toast(`Apuntado en Dinero: ${euros(+d.importe)} de súper`);
+      vistaLista(q);
+    } catch (err) { toast(`No se ha guardado: ${err.message}`); }
+  });
 
   $app.querySelectorAll('[data-clave]').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcados.add(c.dataset.clave) : marcados.delete(c.dataset.clave);
@@ -923,6 +989,7 @@ async function router() {
       case 'dinero': await vida.vistaDinero(q); break;
       case 'dia': await vida.vistaDia(q); break;
       case 'salud': await vida.vistaSalud(q); break;
+      case 'revision': await vistaRevision(q); break;
       case 'jarvis': await jarvis.vistaJarvis(q); break;
       case 'cocina': await vistaInicio(); break;
       case 'semana': await vistaSemana(q); break;
